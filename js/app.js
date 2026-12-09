@@ -495,13 +495,18 @@
 
   // ==================== 4. DRINK MODAL ====================
   function openDrinkModal(prod) {
+    const isSnack = Boolean(prod.isSnack) || !prod.tempOptions || prod.tempOptions.length === 0;
     const sizePrices = db.Settings.sizePrices || { S: 0, M: 5000, L: 10000 };
     state.dmProduct = prod;
-    state.dmTemp = prod.tempOptions.includes(prod.defaultTemp) ? prod.defaultTemp : prod.tempOptions[0] || "iced";
-    state.dmIce = state.dmTemp === "iced" ? "Đá chung" : "Nóng";
-    state.dmSize = "S";
-    state.dmSizeExtra = Number(sizePrices.S) || 0;
-    state.dmSugar = "100%";
+    state.dmTemp = isSnack
+      ? "none"
+      : prod.tempOptions.includes(prod.defaultTemp)
+      ? prod.defaultTemp
+      : prod.tempOptions[0] || "iced";
+    state.dmIce = isSnack ? "" : state.dmTemp === "iced" ? "Đá chung" : "Nóng";
+    state.dmSize = isSnack ? "" : "S";
+    state.dmSizeExtra = isSnack ? 0 : Number(sizePrices.S) || 0;
+    state.dmSugar = isSnack ? "" : "100%";
     state.dmToppings = new Set();
     state.dmQty = 1;
 
@@ -513,23 +518,34 @@
     $("dm-note").value = "";
     $("dm-qty-val").textContent = "1";
 
+    // Hide drink-only customization blocks for snacks (Nhóp Nhép)
+    $("dm-temp-block").classList.toggle("hidden", isSnack);
+    $("dm-size-block").classList.toggle("hidden", isSnack);
+    $("dm-sugar-block").classList.toggle("hidden", isSnack);
+    $("dm-topping-block").classList.toggle("hidden", isSnack);
+
     const tempWrap = $("dm-temp-options");
-    tempWrap.innerHTML = prod.tempOptions
-      .map(
-        (t) =>
-          `<button type="button" class="opt-pill ${state.dmTemp === t ? "active" : ""}" data-temp="${t}">
-            ${t === "iced" ? "❄️ Lạnh" : "🔥 Nóng"}
-          </button>`
-      )
-      .join("");
-    qsa(".opt-pill", tempWrap).forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.dmTemp = btn.dataset.temp;
-        qsa(".opt-pill", tempWrap).forEach((b) => b.classList.toggle("active", b === btn));
-        syncIceBlockVisibility();
+    if (isSnack) {
+      tempWrap.innerHTML = "";
+      $("dm-ice-block").classList.add("hidden");
+    } else {
+      tempWrap.innerHTML = prod.tempOptions
+        .map(
+          (t) =>
+            `<button type="button" class="opt-pill ${state.dmTemp === t ? "active" : ""}" data-temp="${t}">
+              ${t === "iced" ? "❄️ Lạnh" : "🔥 Nóng"}
+            </button>`
+        )
+        .join("");
+      qsa(".opt-pill", tempWrap).forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.dmTemp = btn.dataset.temp;
+          qsa(".opt-pill", tempWrap).forEach((b) => b.classList.toggle("active", b === btn));
+          syncIceBlockVisibility();
+        });
       });
-    });
-    syncIceBlockVisibility();
+      syncIceBlockVisibility();
+    }
 
     qsa("#dm-ice-options .opt-pill").forEach((b) => b.classList.toggle("active", b.dataset.ice === "Đá chung"));
 
@@ -738,15 +754,20 @@
       container.innerHTML = state.cart
         .map((item, idx) => {
           const topStr = item.toppings.length ? " + " + item.toppings.map((t) => t.name).join(", ") : "";
-          const metaParts = [`Size ${item.size}`, item.temp === "hot" ? "Nóng" : item.iceOption, `Đường ${item.sugarOption}`];
+          const metaParts = [];
+          if (item.size) metaParts.push(`Size ${item.size}`);
+          if (item.temp === "hot") metaParts.push("Nóng");
+          else if (item.iceOption) metaParts.push(item.iceOption);
+          if (item.sugarOption) metaParts.push(`Đường ${item.sugarOption}`);
           if (item.note) metaParts.push(`Ghi chú: "${item.note}"`);
+          const metaLine = metaParts.length || topStr ? metaParts.join(" • ") + topStr : "Món ăn vặt";
 
           return `
             <div class="cart-item">
               <img class="ci-img" src="${sanitizeImgSrc(item.image)}" alt="${escapeHtml(item.productName)}">
               <div class="ci-info">
                 <div class="ci-name">${escapeHtml(item.productName)}</div>
-                <div class="ci-meta">${escapeHtml(metaParts.join(" • ") + topStr)}</div>
+                <div class="ci-meta">${escapeHtml(metaLine)}</div>
                 <div class="ci-price">${formatVND(item.unitPrice * item.quantity)}</div>
               </div>
               <div class="ci-actions">
@@ -837,8 +858,8 @@
     renderReceiptModalContent(draftOrder, state.cart, draftPayment, true);
   }
 
-  // Step 2: Confirm Save & Print
-  function confirmSaveAndPrint() {
+  // Step 2: Confirm Save (with or without printing)
+  function confirmSaveOrder(shouldPrint) {
     if (state.cart.length === 0) return;
     const { subtotal, discount, total } = computeBillTotals();
     const cashReceived =
@@ -876,8 +897,13 @@
     renderCart();
     updateHeaderInfo();
 
-    renderReceiptModalContent(order, details, payment, false);
-    window.print();
+    if (shouldPrint) {
+      renderReceiptModalContent(order, details, payment, false);
+      window.print();
+    } else {
+      $("receipt-modal").classList.add("hidden");
+      showToast(`✓ Đã xác nhận đơn ${order.orderCode} (Không in bill)`);
+    }
   }
 
   function renderReceiptModalContent(order, details, payment, isPreview) {
@@ -912,13 +938,18 @@
     $("rc-items").innerHTML = details
       .map((d) => {
         const tops = d.toppings && d.toppings.length ? " + " + d.toppings.map((t) => t.name).join(", ") : "";
-        const sub = `${d.size}, ${d.temp === "hot" ? "Nóng" : d.iceOption}, Đường ${d.sugarOption}${tops}`;
+        const subParts = [];
+        if (d.size) subParts.push(d.size);
+        if (d.temp === "hot") subParts.push("Nóng");
+        else if (d.iceOption) subParts.push(d.iceOption);
+        if (d.sugarOption) subParts.push(`Đường ${d.sugarOption}`);
+        const sub = subParts.join(", ") + tops;
         const noteLine = d.note ? `<div class="rc-item-sub">Ghi chú: ${escapeHtml(d.note)}</div>` : "";
         return `
           <tr>
             <td>
               <strong>${escapeHtml(d.productName)}</strong>
-              <div class="rc-item-sub">${escapeHtml(sub)}</div>
+              ${sub ? `<div class="rc-item-sub">${escapeHtml(sub)}</div>` : ""}
               ${noteLine}
             </td>
             <td class="num"><strong>${Number(d.quantity)}</strong></td>
@@ -2015,11 +2046,12 @@
       });
     });
 
-    // 2-step Preview & Print
+    // 2-step Preview & Print (with or without printing)
     $("btn-preview-checkout").addEventListener("click", openPreviewBeforeCheckout);
     $("receipt-close").addEventListener("click", () => $("receipt-modal").classList.add("hidden"));
     $("rc-back-edit-btn").addEventListener("click", () => $("receipt-modal").classList.add("hidden"));
-    $("rc-confirm-save-print-btn").addEventListener("click", confirmSaveAndPrint);
+    $("rc-confirm-no-print-btn").addEventListener("click", () => confirmSaveOrder(false));
+    $("rc-confirm-save-print-btn").addEventListener("click", () => confirmSaveOrder(true));
     $("rc-print-btn").addEventListener("click", () => window.print());
     $("rc-reopen-edit-btn").addEventListener("click", () => {
       if (state.currentReceiptOrderId) reopenOrderForEdit(state.currentReceiptOrderId);

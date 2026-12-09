@@ -1,17 +1,10 @@
 /**
  * CoffeeDB - Client-side Database Layer (localStorage + JSON Backup/Restore)
- * Implements the 7 core tables:
- * 1. Users
- * 2. Categories
- * 3. Products
- * 4. Toppings
- * 5. Orders
- * 6. Order_Details
- * 7. Payments
- * + Audit_Log & Settings
+ * Menu chính thức: Gió Cao Nguyên Coffee & Tea (11 danh mục, 50 món)
  */
 (function (global) {
   const DB_KEY = "annhien_coffee_db_v2";
+  const MENU_VERSION = 3;
 
   function makeDrinkSvg(bg1, bg2, cupColor, liquidColor, foamColor, label, isIced) {
     const iceCubes = isIced
@@ -110,136 +103,137 @@
     return `${y}-${m}-${day}`;
   }
 
-  const DEFAULT_PRODUCT_IMAGES = {
-    prod_1: "assets/images/ca-phe-sua-da.jpg",
-    prod_2: "assets/images/ca-phe-den.jpg",
-    prod_3: "assets/images/bac-xiu.jpg",
-    prod_4: "assets/images/cappuccino.jpg",
-    prod_5: "assets/images/mocha.jpg",
-    prod_6: "assets/images/tra-dao.jpg",
-    prod_7: "assets/images/tra-vai.jpg",
-    prod_8: "assets/images/matcha-latte.jpg",
-    prod_9: "assets/images/caramel-da-xay.jpg"
-  };
+  function buildOfficialCategories() {
+    return [
+      { id: "cat_coffee", name: "Cà Phê", icon: "☕", sortOrder: 1 },
+      { id: "cat_cacao", name: "Cacao", icon: "🍫", sortOrder: 2 },
+      { id: "cat_yogurt", name: "Sữa Chua", icon: "🥣", sortOrder: 3 },
+      { id: "cat_soda", name: "Soda", icon: "🫧", sortOrder: 4 },
+      { id: "cat_milktea", name: "Trà Sữa", icon: "🧋", sortOrder: 5 },
+      { id: "cat_fruittea", name: "Trà Trái Cây", icon: "🍑", sortOrder: 6 },
+      { id: "cat_matcha", name: "Matcha", icon: "🍵", sortOrder: 7 },
+      { id: "cat_juice", name: "Nước Ép", icon: "🍊", sortOrder: 8 },
+      { id: "cat_softdrink", name: "Nước Ngọt", icon: "🥤", sortOrder: 9 },
+      { id: "cat_hottea", name: "Trà Nóng", icon: "🫖", sortOrder: 10 },
+      { id: "cat_snack", name: "Nhóp Nhép", icon: "🍿", sortOrder: 11 }
+    ];
+  }
+
+  function buildOfficialProducts() {
+    const IMG = {
+      cfSua: "assets/images/ca-phe-sua-da.jpg",
+      cfDen: "assets/images/ca-phe-den.jpg",
+      bacXiu: "assets/images/bac-xiu.jpg",
+      cappu: "assets/images/cappuccino.jpg",
+      mocha: "assets/images/mocha.jpg",
+      traDao: "assets/images/tra-dao.jpg",
+      traVai: "assets/images/tra-vai.jpg",
+      matcha: "assets/images/matcha-latte.jpg",
+      caramel: "assets/images/caramel-da-xay.jpg",
+      suaChua: "assets/images/sua-chua.jpg",
+      soda: "assets/images/soda.jpg",
+      traSua: "assets/images/tra-sua.jpg",
+      nuocEp: "assets/images/nuoc-ep.jpg",
+      traNong: "assets/images/tra-nong.jpg",
+      nhopNhep: "assets/images/nhop-nhep.jpg"
+    };
+
+    const p = (id, categoryId, name, basePrice, description, tempOptions, image, isSnack = false) => ({
+      id,
+      categoryId,
+      name,
+      description,
+      basePrice,
+      tempOptions,
+      defaultTemp: tempOptions[0] || "none",
+      isSnack,
+      isAvailable: true,
+      image
+    });
+
+    return [
+      // 1. CÀ PHÊ
+      p("gcn_cf_1", "cat_coffee", "Cà Phê Đen / Sữa Pha Phin", 18000, "Cà phê phin truyền thống đậm vị cao nguyên.", ["iced", "hot"], IMG.cfDen),
+      p("gcn_cf_2", "cat_coffee", "Cà Phê Đen / Sữa Pha Máy", 20000, "Espresso pha máy thơm nồng, lớp crema sánh mịn.", ["iced", "hot"], IMG.cfSua),
+      p("gcn_cf_3", "cat_coffee", "Cà Phê Sữa Đá Sài Gòn", 22000, "Cà phê đậm đà hòa quyện sữa đặc béo ngọt chuẩn vị Sài Gòn.", ["iced"], IMG.cfSua),
+      p("gcn_cf_4", "cat_coffee", "Bạc Xỉu Nóng / Đá", 25000, "Sữa tươi thơm béo cùng hương cà phê dịu nhẹ.", ["iced", "hot"], IMG.bacXiu),
+      p("gcn_cf_5", "cat_coffee", "Cà Phê Kem Muối", 30000, "Cà phê đậm vị phủ lớp kem muối béo mặn hài hòa.", ["iced", "hot"], IMG.caramel),
+      p("gcn_cf_6", "cat_coffee", "Cà Phê Kem Trứng", 30000, "Cà phê thơm nồng kết hợp lớp kem trứng đánh bông béo ngậy.", ["hot", "iced"], IMG.cappu),
+
+      // 2. CACAO
+      p("gcn_cc_1", "cat_cacao", "Cacao Nóng / Đá", 28000, "Bột cacao nguyên chất thơm đắng nhẹ, ngọt dịu.", ["iced", "hot"], IMG.mocha),
+      p("gcn_cc_2", "cat_cacao", "Cacao Kem Trứng", 32000, "Cacao đậm đà phủ lớp kem trứng mềm mịn béo thơm.", ["hot", "iced"], IMG.mocha),
+
+      // 3. SỮA CHUA
+      p("gcn_sc_1", "cat_yogurt", "Sữa Chua Đá", 25000, "Sữa chua nhà làm mát lạnh, chua ngọt thanh dịu.", ["iced"], IMG.suaChua),
+      p("gcn_sc_2", "cat_yogurt", "Sữa Chua Hạt Đắt", 35000, "Sữa chua mát lạnh ăn kèm hạt đác rim giòn sần sật.", ["iced"], IMG.suaChua),
+      p("gcn_sc_3", "cat_yogurt", "Sữa Chua Xoài", 30000, "Sữa chua quyện mứt xoài chín thơm ngọt nhiệt đới.", ["iced"], IMG.suaChua),
+      p("gcn_sc_4", "cat_yogurt", "Sữa Chua Dâu", 30000, "Sữa chua sánh mịn hòa cùng sốt dâu tây chua ngọt.", ["iced"], IMG.suaChua),
+      p("gcn_sc_5", "cat_yogurt", "Sữa Chua Việt Quất", 32000, "Sữa chua kết hợp mứt việt quất thơm lừng đẹp da.", ["iced"], IMG.suaChua),
+      p("gcn_sc_6", "cat_yogurt", "Sữa Chua Chanh Dây", 30000, "Sữa chua mát lạnh cùng chanh dây tươi chua thanh.", ["iced"], IMG.suaChua),
+
+      // 4. SODA
+      p("gcn_sd_1", "cat_soda", "Soda Blue", 30000, "Soda tươi sảng khoái cùng syrup Blue Curacao mát lạnh.", ["iced"], IMG.soda),
+      p("gcn_sd_2", "cat_soda", "Soda Việt Quất", 30000, "Soda có ga bùng nổ vị việt quất thơm mát.", ["iced"], IMG.soda),
+      p("gcn_sd_3", "cat_soda", "Soda Dâu", 30000, "Soda tươi kết hợp mứt dâu tây ngọt thanh giải nhiệt.", ["iced"], IMG.soda),
+
+      // 5. TRÀ SỮA
+      p("gcn_ts_1", "cat_milktea", "Trà Sữa Truyền Thống", 30000, "Trà đen ủ đậm vị quyện sữa thơm béo chuẩn quán.", ["iced"], IMG.traSua),
+      p("gcn_ts_2", "cat_milktea", "Trà Sữa Kem Trứng", 35000, "Trà sữa truyền thống phủ lớp kem trứng béo ngậy.", ["iced"], IMG.traSua),
+      p("gcn_ts_3", "cat_milktea", "Trà Sữa Kem Muối", 35000, "Trà sữa đậm trà kết hợp lớp kem muối mặn ngọt cực cuốn.", ["iced"], IMG.traSua),
+      p("gcn_ts_4", "cat_milktea", "Trà Sữa Socola", 35000, "Trà sữa hòa quyện hương socola đậm đà ngọt dịu.", ["iced"], IMG.mocha),
+
+      // 6. TRÀ TRÁI CÂY
+      p("gcn_tt_1", "cat_fruittea", "Trà Đào", 35000, "Trà ủ lạnh thanh mát kết hợp đào miếng giòn ngọt.", ["iced"], IMG.traDao),
+      p("gcn_tt_2", "cat_fruittea", "Trà Chanh", 25000, "Trà xanh thơm chát nhẹ cùng chanh tươi giải khát.", ["iced"], IMG.traDao),
+      p("gcn_tt_3", "cat_fruittea", "Trà Ổi Hồng", 32000, "Trà thanh mát hòa quyện vị ổi hồng thơm ngọt tự nhiên.", ["iced"], IMG.traVai),
+      p("gcn_tt_4", "cat_fruittea", "Trà Dâu", 32000, "Trà trái cây tươi mát kết hợp dâu tây chua ngọt.", ["iced"], IMG.traVai),
+      p("gcn_tt_5", "cat_fruittea", "Trà Dưa Lưới", 32000, "Hương dưa lưới thơm ngọt dịu hòa cùng nền trà thanh.", ["iced"], IMG.traDao),
+      p("gcn_tt_6", "cat_fruittea", "Trà Vải", 35000, "Trà thanh khiết cùng những trái vải thiều ngọt mọng.", ["iced"], IMG.traVai),
+      p("gcn_tt_7", "cat_fruittea", "Trà Mãng Cầu", 32000, "Trà tươi kết hợp thịt mãng cầu xiêm chua ngọt hấp dẫn.", ["iced"], IMG.traDao),
+
+      // 7. MATCHA
+      p("gcn_mc_1", "cat_matcha", "Matcha Latte", 35000, "Bột matcha Nhật Bản nguyên chất cùng sữa tươi thanh béo.", ["iced", "hot"], IMG.matcha),
+      p("gcn_mc_2", "cat_matcha", "Matcha Cold Whisk", 40000, "Matcha đánh lạnh trực tiếp với sữa, vị trà đậm mịn.", ["iced"], IMG.matcha),
+      p("gcn_mc_3", "cat_matcha", "Matcha Kem Muối", 40000, "Matcha thơm chát nhẹ phủ lớp kem muối sánh mịn.", ["iced"], IMG.matcha),
+      p("gcn_mc_4", "cat_matcha", "Matcha Kem Trứng", 40000, "Matcha cao cấp kết hợp lớp kem trứng béo thơm.", ["iced", "hot"], IMG.matcha),
+
+      // 8. NƯỚC ÉP
+      p("gcn_ep_1", "cat_juice", "Ép Thơm", 30000, "Nước ép thơm (dứa) tươi nguyên chất giàu vitamin.", ["iced"], IMG.nuocEp),
+      p("gcn_ep_2", "cat_juice", "Ép Cam", 30000, "Cam tươi vắt nguyên chất ngọt thanh tăng đề kháng.", ["iced"], IMG.nuocEp),
+      p("gcn_ep_3", "cat_juice", "Ép Táo", 30000, "Nước ép táo tươi mát dịu, thơm ngon tự nhiên.", ["iced"], IMG.nuocEp),
+      p("gcn_ep_4", "cat_juice", "Ép Cà Rốt", 30000, "Nước ép cà rốt tươi nguyên chất tốt cho sức khỏe.", ["iced"], IMG.nuocEp),
+      p("gcn_ep_5", "cat_juice", "Ép Ổi", 30000, "Nước ép ổi tươi thơm lừng, vị ngọt thanh.", ["iced"], IMG.nuocEp),
+      p("gcn_ep_6", "cat_juice", "Ép Dưa Hấu", 30000, "Nước ép dưa hấu đỏ tươi mát giải nhiệt tức thì.", ["iced"], IMG.nuocEp),
+      p("gcn_ep_7", "cat_juice", "Ép Mix Các Loại", 30000, "Kết hợp các loại trái cây tươi theo yêu cầu của khách.", ["iced"], IMG.nuocEp),
+
+      // 9. NƯỚC NGỌT
+      p("gcn_ng_1", "cat_softdrink", "Bò Húc", 24000, "Nước tăng lực Red Bull ướp lạnh sảng khoái.", ["iced"], IMG.soda),
+      p("gcn_ng_2", "cat_softdrink", "Sting", 18000, "Nước tăng lực Sting dâu ướp lạnh.", ["iced"], IMG.soda),
+      p("gcn_ng_3", "cat_softdrink", "Pepsi", 18000, "Pepsi lon ướp lạnh sảng khoái.", ["iced"], IMG.soda),
+
+      // 10. TRÀ NÓNG
+      p("gcn_tn_1", "cat_hottea", "Trà Gừng", 28000, "Trà gừng nóng ấm bụng, thơm cay dịu nhẹ.", ["hot"], IMG.traNong),
+      p("gcn_tn_2", "cat_hottea", "Trà Lipton Thảo Mộc", 30000, "Trà Lipton nóng kết hợp thảo mộc thanh nhẹ thư giãn.", ["hot"], IMG.traNong),
+      p("gcn_tn_3", "cat_hottea", "Trà La Hán Quả", 30000, "Trà la hán quả ngọt thanh tự nhiên, mát cổ họng.", ["hot"], IMG.traNong),
+      p("gcn_tn_4", "cat_hottea", "Trà Hoa Cúc Mật Ong", 30000, "Trà hoa cúc dịu hương hòa quyện mật ong nguyên chất.", ["hot"], IMG.traNong),
+
+      // 11. NHÓP NHÉP (Đồ ăn vặt)
+      p("gcn_sn_1", "cat_snack", "Hạt Dưa", 15000, "Hạt dưa rang giòn thơm béo nhâm nhi cùng cà phê.", [], IMG.nhopNhep, true),
+      p("gcn_sn_2", "cat_snack", "Hạt Hướng Dương", 15000, "Hạt hướng dương rang thơm giòn rụm.", [], IMG.nhopNhep, true),
+      p("gcn_sn_3", "cat_snack", "Oishi", 10000, "Snack Oishi giòn tan ăn vặt vui miệng.", [], IMG.nhopNhep, true),
+      p("gcn_sn_4", "cat_snack", "Bánh Tráng", 10000, "Bánh tráng trộn / ăn vặt đậm đà.", [], IMG.nhopNhep, true)
+    ];
+  }
 
   function createInitialData() {
-    const categories = [
-      { id: "cat_coffee", name: "Cà Phê", icon: "☕", sortOrder: 1 },
-      { id: "cat_latte", name: "Latte & Mocha", icon: "🥛", sortOrder: 2 },
-      { id: "cat_tea", name: "Trà Trái Cây", icon: "🍑", sortOrder: 3 },
-      { id: "cat_milktea", name: "Trà Sữa & Matcha", icon: "🧋", sortOrder: 4 },
-      { id: "cat_iceblend", name: "Đá Xay", icon: "🧊", sortOrder: 5 }
-    ];
-
-    const products = [
-      {
-        id: "prod_1",
-        categoryId: "cat_coffee",
-        name: "Cà Phê Sữa Đá",
-        description: "Cà phê phin đậm đà kết hợp sữa đặc béo ngậy truyền thống.",
-        basePrice: 29000,
-        tempOptions: ["iced", "hot"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_1
-      },
-      {
-        id: "prod_2",
-        categoryId: "cat_coffee",
-        name: "Cà Phê Đen",
-        description: "Hương vị Robusta nguyên chất rang mộc, thơm nồng hậu ngọt.",
-        basePrice: 25000,
-        tempOptions: ["iced", "hot"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_2
-      },
-      {
-        id: "prod_3",
-        categoryId: "cat_coffee",
-        name: "Bạc Xỉu",
-        description: "Nhiều sữa tươi và sữa đặc, thoảng hương cà phê nhẹ nhàng.",
-        basePrice: 32000,
-        tempOptions: ["iced", "hot"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_3
-      },
-      {
-        id: "prod_4",
-        categoryId: "cat_latte",
-        name: "Cappuccino",
-        description: "Cân bằng hoàn hảo giữa Espresso, sữa nóng và lớp bọt mịn.",
-        basePrice: 45000,
-        tempOptions: ["hot", "iced"],
-        defaultTemp: "hot",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_4
-      },
-      {
-        id: "prod_5",
-        categoryId: "cat_latte",
-        name: "Mocha Socola",
-        description: "Espresso quyện cùng sốt socola Bỉ và sữa tươi đánh bọt.",
-        basePrice: 49000,
-        tempOptions: ["hot", "iced"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_5
-      },
-      {
-        id: "prod_6",
-        categoryId: "cat_tea",
-        name: "Trà Đào Cam Sả",
-        description: "Trà đen ủ lạnh thanh mát cùng đào miếng giòn và hương sả.",
-        basePrice: 42000,
-        tempOptions: ["iced"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_6
-      },
-      {
-        id: "prod_7",
-        categoryId: "cat_tea",
-        name: "Trà Vải Hoa Hồng",
-        description: "Vị trà ô long thanh khiết hòa cùng vải thiều ngọt dịu.",
-        basePrice: 42000,
-        tempOptions: ["iced"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_7
-      },
-      {
-        id: "prod_8",
-        categoryId: "cat_milktea",
-        name: "Matcha Latte",
-        description: "Bột trà xanh Uji Nhật Bản thượng hạng cùng sữa tươi thanh béo.",
-        basePrice: 45000,
-        tempOptions: ["iced", "hot"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_8
-      },
-      {
-        id: "prod_9",
-        categoryId: "cat_iceblend",
-        name: "Caramel Đá Xay",
-        description: "Cà phê đá xay mát lạnh phủ kem tươi và sốt caramel.",
-        basePrice: 52000,
-        tempOptions: ["iced"],
-        defaultTemp: "iced",
-        isAvailable: true,
-        image: DEFAULT_PRODUCT_IMAGES.prod_9
-      }
-    ];
-
     const toppings = [
       { id: "top_1", name: "Trân châu trắng", price: 8000, isAvailable: true },
       { id: "top_2", name: "Trân châu đường đen", price: 10000, isAvailable: true },
-      { id: "top_3", name: "Kem Cheese (Macchiato)", price: 12000, isAvailable: true },
-      { id: "top_4", name: "Thạch cà phê", price: 7000, isAvailable: true },
-      { id: "top_5", name: "Thêm Shot Espresso", price: 12000, isAvailable: true },
-      { id: "top_6", name: "Đào miếng thêm", price: 10000, isAvailable: true }
+      { id: "top_3", name: "Kem Muối", price: 10000, isAvailable: true },
+      { id: "top_4", name: "Kem Trứng", price: 10000, isAvailable: true },
+      { id: "top_5", name: "Hạt Đắt thêm", price: 10000, isAvailable: true },
+      { id: "top_6", name: "Đào / Vải miếng thêm", price: 10000, isAvailable: true }
     ];
 
     const users = [
@@ -261,9 +255,9 @@
     ];
 
     const settings = {
-      shopName: "An Nhiên Coffee",
-      shopSubtitle: "Hệ Thống Order & Quản Trị Quán Cà Phê",
-      shopAddress: "123 Nguyễn Huệ, Q.1, TP.HCM",
+      shopName: "Gió Cao Nguyên",
+      shopSubtitle: "Coffee & Tea — Hệ Thống Order & Quản Trị",
+      shopAddress: "123 Nguyễn Huệ, TP.Buôn Ma Thuột",
       shopPhone: "0909 123 456",
       shopFooter: "Cảm ơn quý khách & hẹn gặp lại!",
       sizePrices: { S: 0, M: 5000, L: 10000 },
@@ -279,9 +273,10 @@
     };
 
     return {
+      menuVersion: MENU_VERSION,
       Users: users,
-      Categories: categories,
-      Products: products,
+      Categories: buildOfficialCategories(),
+      Products: buildOfficialProducts(),
       Toppings: toppings,
       Orders: [],
       Order_Details: [],
@@ -303,9 +298,6 @@
       const parsed = JSON.parse(raw);
       if (!parsed.Audit_Log) parsed.Audit_Log = [];
       if (!parsed.dailySeq) parsed.dailySeq = {};
-      if (!parsed.Settings.shopSubtitle) {
-        parsed.Settings.shopSubtitle = "Hệ Thống Order & Quản Trị Quán Cà Phê";
-      }
       if (!parsed.Settings.sizePrices) parsed.Settings.sizePrices = { S: 0, M: 5000, L: 10000 };
       if (!parsed.Settings.shifts) {
         parsed.Settings.shifts = {
@@ -314,17 +306,17 @@
           evening: { start: "17:30", end: "22:30" }
         };
       }
-      // Auto-upgrade old SVG placeholder images to new studio photos while preserving custom uploads
-      if (Array.isArray(parsed.Products)) {
-        let upgraded = false;
-        parsed.Products.forEach((p) => {
-          if (DEFAULT_PRODUCT_IMAGES[p.id] && (!p.image || p.image.startsWith("data:image/svg+xml"))) {
-            p.image = DEFAULT_PRODUCT_IMAGES[p.id];
-            upgraded = true;
-          }
-        });
-        if (upgraded) save(parsed);
+
+      // Auto-upgrade to official Gió Cao Nguyên 50-item menu (preserves Admin password & Orders!)
+      if ((parsed.menuVersion || 0) < MENU_VERSION) {
+        parsed.menuVersion = MENU_VERSION;
+        parsed.Categories = buildOfficialCategories();
+        parsed.Products = buildOfficialProducts();
+        parsed.Settings.shopName = "Gió Cao Nguyên";
+        parsed.Settings.shopSubtitle = "Coffee & Tea — Hệ Thống Order & Quản Trị";
+        save(parsed);
       }
+
       return parsed;
     } catch (e) {
       const init = createInitialData();
@@ -484,7 +476,7 @@
     }
 
     addDemo(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 15, 0), prods[0], 2, "cash");
-    addDemo(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 20, 0), prods[3 % prods.length], 1, "transfer");
+    addDemo(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 20, 0), prods[4 % prods.length], 1, "transfer");
 
     for (let d = 1; d <= 6; d++) {
       addDemo(new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 10, 0, 0), prods[d % prods.length], 2 + (d % 3), "cash");

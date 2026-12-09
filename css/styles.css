@@ -1894,7 +1894,16 @@ input:focus, select:focus, textarea:focus {
 .danger-zone-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 
 /* Receipt Modal */
-.receipt-modal-card { max-width: 430px; }
+.receipt-modal-card { max-width: 460px; }
+
+.rc-footer-grid {
+  flex-wrap: wrap;
+}
+
+.rc-footer-grid .btn {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
 
 .success-badge {
   display: inline-block;

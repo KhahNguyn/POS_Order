@@ -674,7 +674,7 @@
         </div>
         <p class="dm-desc" id="dm-desc"></p>
 
-        <div class="dm-option-block">
+        <div class="dm-option-block" id="dm-temp-block">
           <label class="dm-label">Loại đồ uống</label>
           <div class="option-pills" id="dm-temp-options"></div>
         </div>
@@ -689,12 +689,12 @@
           </div>
         </div>
 
-        <div class="dm-option-block">
+        <div class="dm-option-block" id="dm-size-block">
           <label class="dm-label">Chọn Size</label>
           <div class="size-cards" id="dm-size-options"></div>
         </div>
 
-        <div class="dm-option-block">
+        <div class="dm-option-block" id="dm-sugar-block">
           <label class="dm-label">Mức đường</label>
           <div class="option-pills" id="dm-sugar-options">
             <button type="button" class="opt-pill" data-sugar="30%">30%</button>
@@ -704,7 +704,7 @@
           </div>
         </div>
 
-        <div class="dm-option-block">
+        <div class="dm-option-block" id="dm-topping-block">
           <label class="dm-label">Thêm Topping (+ tiền)</label>
           <div class="topping-list" id="dm-topping-list"></div>
         </div>
@@ -942,8 +942,9 @@
         </div>
       </div>
 
-      <div class="saas-modal-footer" id="rc-preview-actions">
-        <button class="btn btn-outline" id="rc-back-edit-btn">✏️ Quay lại sửa món</button>
+      <div class="saas-modal-footer rc-footer-grid" id="rc-preview-actions">
+        <button class="btn btn-outline" id="rc-back-edit-btn">✏️ Sửa món</button>
+        <button class="btn btn-secondary" id="rc-confirm-no-print-btn">✅ Xác nhận (Không in)</button>
         <button class="btn btn-primary" id="rc-confirm-save-print-btn">🖨️ Xác nhận & In Bill</button>
       </div>
 
