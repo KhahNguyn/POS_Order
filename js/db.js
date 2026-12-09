@@ -4,7 +4,7 @@
  */
 (function (global) {
   const DB_KEY = "annhien_coffee_db_v2";
-  const MENU_VERSION = 3;
+  const MENU_VERSION = 4;
 
   function makeDrinkSvg(bg1, bg2, cupColor, liquidColor, foamColor, label, isIced) {
     const iceCubes = isIced
@@ -191,6 +191,7 @@
       p("gcn_tt_5", "cat_fruittea", "Trà Dưa Lưới", 32000, "Hương dưa lưới thơm ngọt dịu hòa cùng nền trà thanh.", ["iced"], IMG.traDao),
       p("gcn_tt_6", "cat_fruittea", "Trà Vải", 35000, "Trà thanh khiết cùng những trái vải thiều ngọt mọng.", ["iced"], IMG.traVai),
       p("gcn_tt_7", "cat_fruittea", "Trà Mãng Cầu", 32000, "Trà tươi kết hợp thịt mãng cầu xiêm chua ngọt hấp dẫn.", ["iced"], IMG.traDao),
+      p("gcn_tt_8", "cat_fruittea", "Trà Đác Thơm", 35000, "Trà trái cây thanh mát kết hợp thơm (dứa) tươi và hạt đác rim giòn.", ["iced"], IMG.traDao),
 
       // 7. MATCHA
       p("gcn_mc_1", "cat_matcha", "Matcha Latte", 35000, "Bột matcha Nhật Bản nguyên chất cùng sữa tươi thanh béo.", ["iced", "hot"], IMG.matcha),
@@ -307,13 +308,30 @@
         };
       }
 
-      // Auto-upgrade to official Gió Cao Nguyên 50-item menu (preserves Admin password & Orders!)
-      if ((parsed.menuVersion || 0) < MENU_VERSION) {
-        parsed.menuVersion = MENU_VERSION;
+      // Auto-upgrade to official Gió Cao Nguyên menu (preserves Admin password & Orders!)
+      if ((parsed.menuVersion || 0) < 3) {
         parsed.Categories = buildOfficialCategories();
         parsed.Products = buildOfficialProducts();
         parsed.Settings.shopName = "Gió Cao Nguyên";
         parsed.Settings.shopSubtitle = "Coffee & Tea — Hệ Thống Order & Quản Trị";
+      }
+      if ((parsed.menuVersion || 0) < MENU_VERSION) {
+        const hasTraDacThom = parsed.Products.some((x) => x.id === "gcn_tt_8");
+        if (!hasTraDacThom) {
+          parsed.Products.push({
+            id: "gcn_tt_8",
+            categoryId: "cat_fruittea",
+            name: "Trà Đác Thơm",
+            description: "Trà trái cây thanh mát kết hợp thơm (dứa) tươi và hạt đác rim giòn.",
+            basePrice: 35000,
+            tempOptions: ["iced"],
+            defaultTemp: "iced",
+            isSnack: false,
+            isAvailable: true,
+            image: "assets/images/tra-dao.jpg"
+          });
+        }
+        parsed.menuVersion = MENU_VERSION;
         save(parsed);
       }
 
