@@ -176,9 +176,14 @@
           <button type="button" class="topbar-table-btn" id="btn-open-table-map" title="Xem sơ đồ bàn & trả bàn">
             🪑 Bàn <span id="topbar-table-count">0/12</span>
           </button>
-          <button type="button" class="sync-status-pill local" id="sync-status-pill" title="Trạng thái đồng bộ dữ liệu">
-            💾 Chế độ cục bộ
-          </button>
+          <div class="sync-topbar-group">
+            <button type="button" class="sync-status-pill local" id="sync-status-pill" title="Trạng thái đồng bộ dữ liệu & Đăng nhập Cloud">
+              💾 Chế độ cục bộ
+            </button>
+            <button type="button" class="sync-refresh-btn hidden" id="btn-cloud-manual-sync" title="Đồng bộ ngay từ Supabase Cloud" aria-label="Đồng bộ ngay">
+              🔄
+            </button>
+          </div>
           <span class="topbar-user-chip" id="topbar-user-chip">Thu ngân</span>
           <button class="btn btn-outline btn-sm mobile-only-btn" id="btn-mobile-logout">🚪 Đổi ca</button>
         </div>
@@ -713,6 +718,31 @@
                     <button type="button" class="btn btn-primary" id="btn-cloud-save">☁️ Lưu & Bật Cloud</button>
                     <button type="button" class="btn btn-secondary" id="btn-cloud-local">💾 Chuyển về chế độ cục bộ</button>
                   </div>
+
+                  <!-- Supabase Auth Panel (Email + Password) -->
+                  <div class="cloud-auth-panel" id="cloud-auth-panel">
+                    <div class="cloud-auth-head">
+                      <div>
+                        <strong>🔐 Tài khoản Supabase Auth</strong>
+                        <p class="muted" id="cloud-auth-status-text">Chưa đăng nhập tài khoản Supabase Auth</p>
+                      </div>
+                      <button type="button" class="btn btn-outline btn-sm hidden" id="btn-cloud-signout-admin">🚪 Đăng xuất Cloud</button>
+                    </div>
+                    <form id="cloud-auth-form-admin" class="form-grid" style="margin-top:10px;">
+                      <div class="form-group">
+                        <label for="cloud-auth-email">Email nhân viên / Admin</label>
+                        <input type="email" id="cloud-auth-email" placeholder="admin@giocaonguyen.vn" autocomplete="email" required>
+                      </div>
+                      <div class="form-group">
+                        <label for="cloud-auth-password">Mật khẩu Supabase Auth</label>
+                        <input type="password" id="cloud-auth-password" placeholder="Nhập mật khẩu..." autocomplete="current-password" required>
+                      </div>
+                      <div class="form-actions full">
+                        <button type="submit" class="btn btn-primary btn-sm" id="btn-cloud-signin-admin">🔑 Đăng nhập Cloud</button>
+                      </div>
+                    </form>
+                    <p class="cloud-test-result hidden" id="cloud-auth-msg"></p>
+                  </div>
                 </div>
 
                 <hr class="divider">
@@ -1119,9 +1149,66 @@
     </div>
   </div>
 
+  <!-- MODAL 9: CLOUD AUTH & SYNC STATUS -->
+  <div class="modal-backdrop hidden" id="cloud-auth-modal">
+    <div class="modal-card saas-modal saas-modal-sm" role="dialog" aria-modal="true" aria-labelledby="cam-title">
+      <div class="saas-modal-header">
+        <div class="saas-modal-title-wrap">
+          <span class="saas-modal-icon">☁️</span>
+          <div>
+            <h3 id="cam-title">Đồng bộ Supabase Cloud</h3>
+            <p class="saas-modal-sub" id="cam-status-text">Chưa đăng nhập tài khoản Supabase Auth</p>
+          </div>
+        </div>
+        <button class="saas-modal-close" id="cam-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+      <div class="saas-modal-body">
+        <div class="cam-status-box">
+          <span class="status-pill off" id="cam-status-badge">💾 Chế độ cục bộ</span>
+        </div>
+
+        <div id="cam-unconfigured-note" class="hidden">
+          <p class="muted" style="font-size:0.84rem;line-height:1.5;margin-top:8px;">
+            Hệ thống đang chạy ở <strong>Chế độ cục bộ</strong>. Quản trị viên có thể nhập Supabase Project URL &amp; Anon Key trong mục <strong>Quản Lý Món &amp; Giá → Cài đặt</strong> để bật đồng bộ nhiều thiết bị.
+          </p>
+          <div class="saas-modal-footer flush" style="margin-top:12px;">
+            <button type="button" class="btn btn-outline" id="btn-cam-open-settings">⚙️ Mở cài đặt Supabase</button>
+          </div>
+        </div>
+
+        <form id="cloud-auth-modal-form" class="saas-form-stack hidden" style="margin-top:10px;">
+          <div class="form-group">
+            <label for="cam-email">Email Supabase Auth *</label>
+            <input type="email" id="cam-email" placeholder="staff@giocaonguyen.vn" autocomplete="email" required>
+          </div>
+          <div class="form-group">
+            <label for="cam-password">Mật khẩu *</label>
+            <input type="password" id="cam-password" placeholder="Nhập mật khẩu..." autocomplete="current-password" required>
+          </div>
+          <p class="error-text hidden" id="cam-error-msg"></p>
+          <div class="saas-modal-footer flush">
+            <button type="button" class="btn btn-outline" id="cam-cancel-btn">Đóng</button>
+            <button type="submit" class="btn btn-primary" id="btn-cam-signin">🔑 Đăng nhập Cloud</button>
+          </div>
+        </form>
+
+        <div id="cam-signed-in-actions" class="hidden" style="margin-top:12px;">
+          <p class="muted" style="font-size:0.83rem;line-height:1.5;margin-bottom:12px;">
+            Đơn hàng, quầy pha chế và sơ đồ bàn đang đồng bộ 2 chiều thời gian thực với Supabase.
+          </p>
+          <div class="saas-modal-footer flush">
+            <button type="button" class="btn btn-secondary" id="btn-cam-sync-now">🔄 Đồng bộ ngay</button>
+            <button type="button" class="btn btn-danger-outline" id="btn-cam-signout">🚪 Đăng xuất Cloud</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div class="toast hidden" id="toast"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
   <script src="js/config.js"></script>
   <script src="js/db.js"></script>
   <script src="js/supabase-sync.js"></script>

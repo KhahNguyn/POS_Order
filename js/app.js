@@ -43,8 +43,11 @@
     // Prep queue state
     prepFilter: "all",
     showServedTickets: false,
-    // Cloud realtime unsubscribe handle
+    // Cloud realtime & sync state
     cloudUnsubscribe: null,
+    cloudAuthUnsubscribe: null,
+    cloudSyncDebounceTimer: null,
+    isCloudSyncing: false,
     // Receipt modal state
     currentReceiptOrderId: null,
     // Drink modal state
@@ -901,23 +904,41 @@
       return;
     }
 
-    // Best-effort background sync to Supabase Cloud when configured
-    if (Cloud && Cloud.isConfigured()) {
-      Cloud.pushOrder({
-        orderCode: order.orderCode,
-        staffName: order.staffName,
-        orderType: order.orderType,
-        tableId: order.tableId || null,
-        tableNumber: order.tableNumber || "",
-        subtotal: order.subtotal,
+    const promoCode = state.promoCode || "";
+    const paymentMethod = state.paymentMethod;
+
+    // Sync to Supabase Cloud when configured & authenticated (2-way RPC)
+    if (isCloudReady()) {
+      const rpcPayload = {
+        order_type: order.orderType,
+        table_id: order.orderType === "dine_in" ? order.tableId || null : null,
+        table_number: order.tableNumber || "",
+        staff_name: order.staffName,
+        promo_code: promoCode,
         discount: order.discount,
-        total: order.total,
-        prepStatus: order.prepStatus || "pending",
-        paymentMethod: state.paymentMethod,
-        amountPaid: cashReceived,
-        changeAmount,
-        items: details
-      }).catch(() => {});
+        payment_method: paymentMethod,
+        amount_paid: cashReceived,
+        items: details.map((d) => ({
+          product_id: d.productId,
+          quantity: d.quantity,
+          size: d.size || "none",
+          temp: d.temp || "iced",
+          ice_option: d.iceOption || "",
+          sugar_option: d.sugarOption || "",
+          note: d.note || "",
+          toppings: (d.toppings || []).map((t) => ({ id: t.id }))
+        }))
+      };
+      Cloud.pushOrder(rpcPayload)
+        .then((pushRes) => {
+          if (pushRes && pushRes.ok) {
+            return syncFromCloud(true);
+          }
+          if (pushRes && !pushRes.skipped) {
+            showToast(`⚠️ Đã lưu cục bộ (lỗi đồng bộ Cloud: ${pushRes.message || "không xác định"})`);
+          }
+        })
+        .catch(() => {});
     }
 
     state.cart = [];
@@ -1028,8 +1049,17 @@
     const payment = db.Payments.find((p) => p.orderId === order.id);
     const actor = state.isAdmin ? "Quản Trị Viên" : `Thu ngân (${state.staffName})`;
 
+    const voidReason = `Sửa lại đơn ${order.orderCode}`;
     // Void old order cleanly with Audit Log
-    Orders.voidOrder(db, order.id, `Sửa lại đơn ${order.orderCode}`, actor);
+    Orders.voidOrder(db, order.id, voidReason, actor);
+
+    if (isCloudReady() && isValidUuid(order.id)) {
+      Cloud.voidOrder(order.id, voidReason)
+        .then((vRes) => {
+          if (vRes && vRes.ok) return syncFromCloud(true);
+        })
+        .catch(() => {});
+    }
 
     // Load items back to cart
     state.cart = details.map((d) => {
@@ -1233,6 +1263,13 @@
         if (Tables && typeof Tables.releaseTable === "function") {
           Tables.releaseTable(db, tid);
         }
+        if (isCloudReady()) {
+          Cloud.releaseTable(tid)
+            .then((rRes) => {
+              if (rRes && rRes.ok) return syncFromCloud(true);
+            })
+            .catch(() => {});
+        }
         if (state.selectedTableId === tid) {
           state.selectedTableId = null;
           $("table-number-input").value = "";
@@ -1349,8 +1386,12 @@
       return;
     }
 
-    if (Cloud && Cloud.isConfigured()) {
-      Cloud.updatePrepStatus(orderId, nextStatus).catch(() => {});
+    if (isCloudReady() && isValidUuid(orderId)) {
+      Cloud.updatePrepStatus(orderId, nextStatus)
+        .then((pRes) => {
+          if (pRes && pRes.ok) return syncFromCloud(true);
+        })
+        .catch(() => {});
     }
 
     const labelMap = {
@@ -1428,19 +1469,133 @@
     updatePrepBadges();
   }
 
-  // ==================== 6D. CLOUD SYNC (SUPABASE) ====================
+  // ==================== 6D. CLOUD SYNC (SUPABASE AUTH & REALTIME) ====================
+  function isCloudReady() {
+    return Boolean(
+      Cloud &&
+        typeof Cloud.isConfigured === "function" &&
+        Cloud.isConfigured() &&
+        typeof Cloud.isAuthenticated === "function" &&
+        Cloud.isAuthenticated()
+    );
+  }
+
+  function isValidUuid(val) {
+    if (Cloud && typeof Cloud.isValidUuid === "function") {
+      return Cloud.isValidUuid(val);
+    }
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val || "").trim());
+  }
+
+  function getCloudAuthSummary() {
+    const auth = Cloud && typeof Cloud.getAuthState === "function"
+      ? Cloud.getAuthState()
+      : { authenticated: false, user: null, profile: null };
+    if (auth.authenticated && auth.user) {
+      const email = auth.user.email || (auth.profile && auth.profile.username) || "Tài khoản Cloud";
+      const role = (auth.profile && auth.profile.role) || "staff";
+      return {
+        authenticated: true,
+        email,
+        role,
+        label: `Đã đăng nhập: ${email} (${role})`
+      };
+    }
+    return {
+      authenticated: false,
+      email: "",
+      role: "",
+      label: "Chưa đăng nhập tài khoản Supabase Auth"
+    };
+  }
+
   function updateCloudStatusUI() {
-    const isCloud = Boolean(Cloud && Cloud.isConfigured());
+    const isCfg = Boolean(Cloud && Cloud.isConfigured());
+    const authInfo = getCloudAuthSummary();
+    const isAuth = isCfg && authInfo.authenticated;
+
     const pill = $("sync-status-pill");
     if (pill) {
-      pill.classList.toggle("cloud", isCloud);
-      pill.classList.toggle("local", !isCloud);
-      pill.textContent = isCloud ? "☁️ Supabase Cloud" : "💾 Chế độ cục bộ";
+      pill.classList.remove("local", "cloud-pending", "cloud");
+      if (!isCfg) {
+        pill.classList.add("local");
+        pill.textContent = "💾 Chế độ cục bộ";
+      } else if (!isAuth) {
+        pill.classList.add("cloud-pending");
+        pill.textContent = "☁️ Cloud (Chưa đăng nhập)";
+      } else {
+        pill.classList.add("cloud");
+        pill.textContent = "🟢 Cloud Realtime";
+      }
     }
+
+    const refreshBtn = $("btn-cloud-manual-sync");
+    if (refreshBtn) {
+      refreshBtn.classList.toggle("hidden", !isAuth);
+    }
+
     const badge = $("cloud-status-badge");
     if (badge) {
-      badge.className = `status-pill ${isCloud ? "ok" : "off"}`;
-      badge.textContent = isCloud ? "☁️ Supabase Cloud" : "💾 Chế độ cục bộ";
+      if (!isCfg) {
+        badge.className = "status-pill off";
+        badge.textContent = "💾 Chế độ cục bộ";
+      } else if (!isAuth) {
+        badge.className = "status-pill off";
+        badge.textContent = "☁️ Cloud (Chưa đăng nhập)";
+      } else {
+        badge.className = "status-pill ok";
+        badge.textContent = "🟢 Cloud Realtime";
+      }
+    }
+
+    // Admin Cloud Auth panel
+    const adminStatus = $("cloud-auth-status-text");
+    const adminForm = $("cloud-auth-form-admin");
+    const adminSignOutBtn = $("btn-cloud-signout-admin");
+    if (adminStatus) {
+      adminStatus.textContent = isCfg ? authInfo.label : "Hãy lưu Supabase URL & Anon Key ở trên trước khi đăng nhập.";
+    }
+    if (adminForm) {
+      adminForm.classList.toggle("hidden", !isCfg || isAuth);
+    }
+    if (adminSignOutBtn) {
+      adminSignOutBtn.classList.toggle("hidden", !isAuth);
+    }
+
+    // Compact Cloud Auth Modal (#cloud-auth-modal)
+    const camStatusText = $("cam-status-text");
+    const camBadge = $("cam-status-badge");
+    const camUnconfigured = $("cam-unconfigured-note");
+    const camForm = $("cloud-auth-modal-form");
+    const camSignedIn = $("cam-signed-in-actions");
+
+    if (camStatusText) {
+      camStatusText.textContent = isCfg ? authInfo.label : "Chế độ cục bộ (chưa cấu hình Supabase)";
+    }
+    if (camBadge) {
+      if (!isCfg) {
+        camBadge.className = "status-pill off";
+        camBadge.textContent = "💾 Chế độ cục bộ";
+      } else if (!isAuth) {
+        camBadge.className = "status-pill off";
+        camBadge.textContent = "☁️ Cloud (Chưa đăng nhập)";
+      } else {
+        camBadge.className = "status-pill ok";
+        camBadge.textContent = "🟢 Cloud Realtime";
+      }
+    }
+    if (camUnconfigured) camUnconfigured.classList.toggle("hidden", isCfg);
+    if (camForm) camForm.classList.toggle("hidden", !isCfg || isAuth);
+    if (camSignedIn) camSignedIn.classList.toggle("hidden", !isAuth);
+  }
+
+  function openCloudAuthModal() {
+    if ($("cam-error-msg")) $("cam-error-msg").classList.add("hidden");
+    if ($("cam-password")) $("cam-password").value = "";
+    updateCloudStatusUI();
+    $("cloud-auth-modal").classList.remove("hidden");
+    if (Cloud && Cloud.isConfigured() && !isCloudReady() && $("cam-email")) {
+      setTimeout(() => $("cam-email").focus(), 40);
     }
   }
 
@@ -1453,21 +1608,179 @@
     if ($("cloud-supabase-url")) $("cloud-supabase-url").value = cfg.url || "";
     if ($("cloud-supabase-key")) $("cloud-supabase-key").value = cfg.anonKey || "";
     if ($("cloud-test-result")) $("cloud-test-result").classList.add("hidden");
+    if ($("cloud-auth-msg")) $("cloud-auth-msg").classList.add("hidden");
     updateCloudStatusUI();
   }
 
+  function recomputeTodayDailySeq() {
+    const today = dateToYMD(new Date());
+    const prefix = "HD-" + today.replace(/-/g, "") + "-";
+    let maxSeq = 0;
+    (db.Orders || []).forEach((o) => {
+      const code = String(o.orderCode || "");
+      if (code.startsWith(prefix)) {
+        const n = parseInt(code.slice(prefix.length), 10);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+    if (!db.dailySeq || typeof db.dailySeq !== "object") db.dailySeq = {};
+    if (maxSeq > 0) db.dailySeq[today] = maxSeq;
+  }
+
+  async function syncFromCloud(silent = false) {
+    if (!isCloudReady()) return { ok: false, skipped: true };
+    if (state.isCloudSyncing) return { ok: false, busy: true };
+
+    state.isCloudSyncing = true;
+    const refreshBtn = $("btn-cloud-manual-sync");
+    if (refreshBtn) refreshBtn.classList.add("syncing");
+
+    try {
+      const res = await Cloud.pullFullSnapshot();
+      if (!res || !res.ok || !res.data) {
+        if (!silent) {
+          showToast(`❌ Đồng bộ thất bại: ${(res && res.message) || "Không thể tải dữ liệu từ Cloud"}`);
+        }
+        return res || { ok: false };
+      }
+
+      const data = res.data;
+      if (Array.isArray(data.Categories) && data.Categories.length > 0) {
+        db.Categories = data.Categories;
+      }
+      if (Array.isArray(data.Products) && data.Products.length > 0) {
+        db.Products = data.Products;
+      }
+      if (Array.isArray(data.Toppings)) {
+        db.Toppings = data.Toppings;
+      }
+      if (Array.isArray(data.Tables) && data.Tables.length > 0) {
+        db.Tables = data.Tables;
+      }
+      if (Array.isArray(data.Orders)) {
+        db.Orders = data.Orders;
+      }
+      if (Array.isArray(data.Order_Details)) {
+        db.Order_Details = data.Order_Details;
+      }
+      if (Array.isArray(data.Payments)) {
+        db.Payments = data.Payments;
+      }
+      if (Array.isArray(data.Audit_Log)) {
+        db.Audit_Log = data.Audit_Log;
+      }
+      if (data.Settings && typeof data.Settings === "object") {
+        db.Settings = {
+          ...db.Settings,
+          ...data.Settings,
+          sizePrices: data.Settings.sizePrices || db.Settings.sizePrices,
+          shifts: data.Settings.shifts || db.Settings.shifts,
+          promoCodes: data.Settings.promoCodes || db.Settings.promoCodes
+        };
+      }
+
+      recomputeTodayDailySeq();
+      persistDB();
+
+      updateHeaderInfo();
+      renderCategories();
+      renderProducts();
+      renderCartTableSelector();
+      updateTableCountBadge();
+      updatePrepBadges();
+
+      if (state.activeView === "prep-queue") renderPrepQueue();
+      if (state.activeView === "revenue") renderRevenueDashboard();
+      if (state.activeView === "menu-admin") {
+        renderAdminProducts();
+        renderAdminToppings();
+        renderAdminCategories();
+        renderAdminPricingAndPromos();
+        loadShopSettingsForm();
+      }
+      const tmModal = $("table-map-modal");
+      if (tmModal && !tmModal.classList.contains("hidden")) {
+        renderTableMapModal();
+      }
+
+      if (!silent) {
+        showToast("🟢 Đã đồng bộ dữ liệu mới nhất từ Supabase Cloud");
+      }
+      return { ok: true, fetchedAt: res.fetchedAt };
+    } catch (err) {
+      if (!silent) {
+        showToast(`❌ Lỗi đồng bộ Cloud: ${(err && err.message) || "Không xác định"}`);
+      }
+      return { ok: false, error: err };
+    } finally {
+      state.isCloudSyncing = false;
+      if (refreshBtn) refreshBtn.classList.remove("syncing");
+    }
+  }
+
   function initCloudRealtime() {
+    clearTimeout(state.cloudSyncDebounceTimer);
     if (typeof state.cloudUnsubscribe === "function") {
       try {
         state.cloudUnsubscribe();
       } catch (_) {}
       state.cloudUnsubscribe = null;
     }
-    if (!Cloud || !Cloud.isConfigured()) return;
+    if (!isCloudReady()) return;
+
     state.cloudUnsubscribe = Cloud.subscribeRealtime(() => {
-      updatePrepBadges();
-      if (state.activeView === "prep-queue") renderPrepQueue();
+      clearTimeout(state.cloudSyncDebounceTimer);
+      state.cloudSyncDebounceTimer = setTimeout(() => {
+        syncFromCloud(true);
+      }, 350);
     });
+  }
+
+  function attachCloudAuthListener() {
+    if (typeof state.cloudAuthUnsubscribe === "function") {
+      try {
+        state.cloudAuthUnsubscribe();
+      } catch (_) {}
+      state.cloudAuthUnsubscribe = null;
+    }
+    if (!Cloud || !Cloud.isConfigured() || typeof Cloud.onAuthStateChange !== "function") return;
+    state.cloudAuthUnsubscribe = Cloud.onAuthStateChange((event, session) => {
+      updateCloudStatusUI();
+      if (session && isCloudReady()) {
+        initCloudRealtime();
+        if (event === "SIGNED_IN") {
+          syncFromCloud(true);
+        }
+      } else {
+        initCloudRealtime();
+      }
+    });
+  }
+
+  async function handleCloudSignOut() {
+    if (!Cloud || typeof Cloud.signOut !== "function") return;
+    await Cloud.signOut();
+    initCloudRealtime();
+    updateCloudStatusUI();
+    showToast("Đã đăng xuất tài khoản Supabase Cloud");
+  }
+
+  async function bootstrapCloudSession() {
+    if (!Cloud || !Cloud.isConfigured() || typeof Cloud.getSession !== "function") {
+      updateCloudStatusUI();
+      return;
+    }
+    try {
+      await Cloud.getSession();
+      attachCloudAuthListener();
+      updateCloudStatusUI();
+      if (isCloudReady()) {
+        initCloudRealtime();
+        await syncFromCloud(true);
+      }
+    } catch (_) {
+      updateCloudStatusUI();
+    }
   }
 
   // ==================== 7. REVENUE DASHBOARD ====================
@@ -1715,6 +2028,13 @@
           ],
           onSubmit: (vals) => {
             Orders.voidOrder(db, order.id, vals.reason, "Quản Trị Viên");
+            if (isCloudReady() && isValidUuid(order.id)) {
+              Cloud.voidOrder(order.id, vals.reason)
+                .then((vRes) => {
+                  if (vRes && vRes.ok) return syncFromCloud(true);
+                })
+                .catch(() => {});
+            }
             renderRevenueDashboard();
             renderCartTableSelector();
             updateTableCountBadge();
@@ -2400,24 +2720,111 @@
       renderPrepQueue();
     });
     $("btn-refresh-prep-queue").addEventListener("click", () => {
+      if (isCloudReady()) {
+        syncFromCloud(false);
+        return;
+      }
       db = load();
       renderPrepQueue();
       showToast("Đã làm mới danh sách pha chế");
     });
 
-    // Cloud Sync Events (Topbar pill + Admin settings)
-    $("sync-status-pill").addEventListener("click", () => {
+    // Cloud Sync Events (Topbar pill, Manual Sync, Cloud Auth Modal & Admin settings)
+    $("sync-status-pill").addEventListener("click", openCloudAuthModal);
+    $("btn-cloud-manual-sync").addEventListener("click", () => syncFromCloud(false));
+
+    $("cam-close").addEventListener("click", () => $("cloud-auth-modal").classList.add("hidden"));
+    $("cam-cancel-btn").addEventListener("click", () => $("cloud-auth-modal").classList.add("hidden"));
+    $("btn-cam-open-settings").addEventListener("click", () => {
+      $("cloud-auth-modal").classList.add("hidden");
+      switchView("menu-admin");
       if (state.isAdmin) {
-        switchView("menu-admin");
         qsa(".subtab").forEach((b) => b.classList.toggle("active", b.dataset.subtab === "shop"));
         qsa(".subtab-pane").forEach((p) => p.classList.toggle("active", p.id === "subtab-shop"));
         setTimeout(() => {
           const card = $("cloud-sync-card");
           if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
         }, 120);
-      } else {
-        const isCloud = Boolean(Cloud && Cloud.isConfigured());
-        showToast(isCloud ? "Đang đồng bộ với Supabase Cloud" : "Đang chạy chế độ cục bộ (LocalStorage)");
+      }
+    });
+    $("btn-cam-sync-now").addEventListener("click", async () => {
+      await syncFromCloud(false);
+    });
+    $("btn-cam-signout").addEventListener("click", async () => {
+      await handleCloudSignOut();
+      $("cloud-auth-modal").classList.add("hidden");
+    });
+
+    $("cloud-auth-modal-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!Cloud) return;
+      const email = $("cam-email").value.trim();
+      const password = $("cam-password").value;
+      const errEl = $("cam-error-msg");
+      const btn = $("btn-cam-signin");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang đăng nhập...";
+
+      try {
+        const res = await Cloud.signIn(email, password);
+        if (!res || !res.ok) {
+          errEl.textContent = (res && res.message) || "Đăng nhập Cloud thất bại.";
+          errEl.classList.remove("hidden");
+          return;
+        }
+        $("cam-password").value = "";
+        attachCloudAuthListener();
+        updateCloudStatusUI();
+        initCloudRealtime();
+        $("cloud-auth-modal").classList.add("hidden");
+        showToast(`🟢 Đã đăng nhập Cloud (${email})`);
+        await syncFromCloud(true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔑 Đăng nhập Cloud";
+      }
+    });
+
+    $("cloud-auth-form-admin").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!Cloud) return;
+      const email = $("cloud-auth-email").value.trim();
+      const password = $("cloud-auth-password").value;
+      const msgEl = $("cloud-auth-msg");
+      const btn = $("btn-cloud-signin-admin");
+      msgEl.className = "cloud-test-result";
+      msgEl.textContent = "⏳ Đang đăng nhập Supabase Auth...";
+      msgEl.classList.remove("hidden");
+      btn.disabled = true;
+
+      try {
+        const res = await Cloud.signIn(email, password);
+        if (!res || !res.ok) {
+          msgEl.className = "cloud-test-result err";
+          msgEl.textContent = `❌ ${(res && res.message) || "Đăng nhập thất bại."}`;
+          return;
+        }
+        $("cloud-auth-password").value = "";
+        msgEl.className = "cloud-test-result ok";
+        msgEl.textContent = `✅ Đã đăng nhập: ${email}`;
+        attachCloudAuthListener();
+        updateCloudStatusUI();
+        initCloudRealtime();
+        showToast("🟢 Đã bật đồng bộ 2 chiều Supabase Realtime!");
+        await syncFromCloud(true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("btn-cloud-signout-admin").addEventListener("click", async () => {
+      await handleCloudSignOut();
+      const msgEl = $("cloud-auth-msg");
+      if (msgEl) {
+        msgEl.className = "cloud-test-result ok";
+        msgEl.textContent = "Đã đăng xuất tài khoản Supabase Auth.";
+        msgEl.classList.remove("hidden");
       }
     });
 
@@ -2440,7 +2847,7 @@
       }
     });
 
-    $("btn-cloud-save").addEventListener("click", () => {
+    $("btn-cloud-save").addEventListener("click", async () => {
       if (!Cloud) return;
       const url = $("cloud-supabase-url").value.trim();
       const key = $("cloud-supabase-key").value.trim();
@@ -2453,11 +2860,10 @@
         return;
       }
       resEl.className = "cloud-test-result ok";
-      resEl.textContent = "☁️ Đã lưu cấu hình và bật chế độ Supabase Cloud!";
+      resEl.textContent = "☁️ Đã lưu cấu hình! Hãy đăng nhập tài khoản Supabase Auth bên dưới để đồng bộ Realtime.";
       resEl.classList.remove("hidden");
-      updateCloudStatusUI();
-      initCloudRealtime();
-      showToast("Đã bật đồng bộ Supabase Cloud!");
+      await bootstrapCloudSession();
+      showToast("Đã lưu cấu hình Supabase Cloud!");
     });
 
     $("btn-cloud-local").addEventListener("click", () => {
@@ -2469,6 +2875,7 @@
       resEl.className = "cloud-test-result ok";
       resEl.textContent = "💾 Đã chuyển về chế độ cục bộ (LocalStorage).";
       resEl.classList.remove("hidden");
+      if ($("cloud-auth-msg")) $("cloud-auth-msg").classList.add("hidden");
       updateCloudStatusUI();
       initCloudRealtime();
       showToast("Đã chuyển về chế độ cục bộ");
@@ -2786,8 +3193,8 @@
     updateTableCountBadge();
     updatePrepBadges();
     updateCloudStatusUI();
-    initCloudRealtime();
     bindEvents();
+    bootstrapCloudSession();
     setInterval(updateHeaderInfo, 60000);
 
     if (restoreSession()) {

@@ -773,6 +773,12 @@ input:focus, select:focus, textarea:focus {
   background: var(--caramel-light);
 }
 
+.sync-topbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .sync-status-pill {
   display: inline-flex;
   align-items: center;
@@ -793,10 +799,46 @@ input:focus, select:focus, textarea:focus {
   background: var(--surface-hover);
 }
 
+.sync-status-pill.cloud-pending {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
 .sync-status-pill.cloud {
   background: var(--success-bg);
   color: var(--success);
   border-color: var(--success-border);
+}
+
+.sync-refresh-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--success-border);
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 0.82rem;
+  display: inline-grid;
+  place-items: center;
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.2s ease, background 0.16s ease;
+}
+
+.sync-refresh-btn:hover {
+  background: #dcfce7;
+  transform: rotate(35deg);
+}
+
+.sync-refresh-btn.syncing {
+  animation: spin360 0.85s linear infinite;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+@keyframes spin360 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .mobile-only-btn {
@@ -1636,6 +1678,36 @@ input:focus, select:focus, textarea:focus {
   background: var(--danger-bg);
   color: var(--danger);
   border: 1px solid var(--danger-border);
+}
+
+.cloud-auth-panel {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.cloud-auth-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cloud-auth-head strong {
+  font-size: 0.88rem;
+  color: var(--text);
+}
+
+.cloud-auth-head .muted {
+  font-size: 0.79rem;
+  margin-top: 2px;
+}
+
+.cam-status-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .cart-items {
