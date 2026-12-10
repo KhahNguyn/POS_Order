@@ -11,8 +11,11 @@
     formatVND,
     dateToYMD,
     makeDrinkSvg,
-    Orders
+    Orders,
+    Tables
   } = window.CoffeeDB;
+
+  const Cloud = window.CoffeeCloud || null;
 
   const SESSION_KEY = "annhien_pos_session_v1";
   let db = load();
@@ -33,9 +36,15 @@
     searchQuery: "",
     cart: [],
     orderType: "dine_in",
+    selectedTableId: null,
     promoCode: null,
     paymentMethod: "cash",
     editingFromOrderCode: null,
+    // Prep queue state
+    prepFilter: "all",
+    showServedTickets: false,
+    // Cloud realtime unsubscribe handle
+    cloudUnsubscribe: null,
     // Receipt modal state
     currentReceiptOrderId: null,
     // Drink modal state
@@ -262,6 +271,7 @@
 
     const titleMap = {
       pos: "Order Món & Lập Bill",
+      "prep-queue": "Quầy Pha Chế (Barista)",
       revenue: "Thống Kê Doanh Thu",
       "menu-admin": "Quản Lý Thực Đơn & Cài Đặt"
     };
@@ -285,7 +295,9 @@
     }
     updateFloatingBillBar();
 
-    if (viewName === "revenue") {
+    if (viewName === "prep-queue") {
+      renderPrepQueue();
+    } else if (viewName === "revenue") {
       renderRevenueDashboard();
     } else if (viewName === "menu-admin") {
       renderAdminProducts();
@@ -873,6 +885,7 @@
       userId: state.isAdmin ? "user_admin" : "user_staff",
       staffName: state.isAdmin ? "Quản Trị Viên" : state.staffName,
       orderType: state.orderType,
+      tableId: state.orderType === "dine_in" ? state.selectedTableId : null,
       tableNumber,
       subtotal,
       discount,
@@ -888,13 +901,37 @@
       return;
     }
 
+    // Best-effort background sync to Supabase Cloud when configured
+    if (Cloud && Cloud.isConfigured()) {
+      Cloud.pushOrder({
+        orderCode: order.orderCode,
+        staffName: order.staffName,
+        orderType: order.orderType,
+        tableId: order.tableId || null,
+        tableNumber: order.tableNumber || "",
+        subtotal: order.subtotal,
+        discount: order.discount,
+        total: order.total,
+        prepStatus: order.prepStatus || "pending",
+        paymentMethod: state.paymentMethod,
+        amountPaid: cashReceived,
+        changeAmount,
+        items: details
+      }).catch(() => {});
+    }
+
     state.cart = [];
     state.promoCode = null;
     state.editingFromOrderCode = null;
+    state.selectedTableId = null;
     $("promo-input").value = "";
     $("cash-received-input").value = "";
     $("table-number-input").value = "";
     renderCart();
+    renderCartTableSelector();
+    updateTableCountBadge();
+    updatePrepBadges();
+    if (state.activeView === "prep-queue") renderPrepQueue();
     updateHeaderInfo();
 
     if (shouldPrint) {
@@ -1025,6 +1062,7 @@
     });
 
     state.orderType = order.orderType || "dine_in";
+    state.selectedTableId = state.orderType === "dine_in" ? order.tableId || null : null;
     qsa(".ot-pill").forEach((b) => b.classList.toggle("active", b.dataset.type === state.orderType));
     $("table-number-input").value = order.tableNumber || "";
 
@@ -1037,6 +1075,9 @@
     $("recent-bills-modal").classList.add("hidden");
     switchView("pos", "cart");
     renderCart();
+    renderCartTableSelector();
+    updateTableCountBadge();
+    updatePrepBadges();
     showToast(`Đã đưa đơn ${order.orderCode} vào giỏ để sửa lại`);
   }
 
@@ -1086,6 +1127,347 @@
       });
     }
     $("recent-bills-modal").classList.remove("hidden");
+  }
+
+  // ==================== 6B. VISUAL TABLE MANAGEMENT ====================
+  function getTablesList() {
+    if (Tables && typeof Tables.getAll === "function") return Tables.getAll(db) || [];
+    return db.Tables || [];
+  }
+
+  function updateTableCountBadge() {
+    const tables = getTablesList();
+    const occupied = tables.filter((t) => t.status === "occupied").length;
+    const el = $("topbar-table-count");
+    if (el) el.textContent = `${occupied}/${tables.length}`;
+  }
+
+  function renderCartTableSelector() {
+    const wrap = $("cart-table-selector-wrap");
+    const strip = $("cart-table-strip");
+    if (!wrap || !strip) return;
+
+    const isDineIn = state.orderType === "dine_in";
+    wrap.classList.toggle("hidden", !isDineIn);
+    if (!isDineIn) return;
+
+    const tables = getTablesList();
+    strip.innerHTML = tables
+      .map((t) => {
+        const isSelected = state.selectedTableId === t.id;
+        const statusCls = t.status === "occupied" ? "occupied" : "empty";
+        return `
+          <button type="button" class="table-chip ${statusCls} ${isSelected ? "selected" : ""}" data-table-id="${escapeHtml(t.id)}" title="${t.status === "occupied" ? "Đang có khách" : "Bàn trống"}">
+            <span class="tc-dot"></span>
+            <span>${escapeHtml(t.name)}</span>
+          </button>`;
+      })
+      .join("");
+
+    qsa(".table-chip", strip).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tid = btn.dataset.tableId;
+        const tbl = tables.find((x) => x.id === tid);
+        if (!tbl) return;
+        if (state.selectedTableId === tid) {
+          state.selectedTableId = null;
+          $("table-number-input").value = "";
+        } else {
+          state.selectedTableId = tid;
+          $("table-number-input").value = tbl.name;
+        }
+        renderCartTableSelector();
+      });
+    });
+  }
+
+  function renderTableMapModal() {
+    const grid = $("table-map-grid");
+    if (!grid) return;
+    const tables = getTablesList();
+    const occupiedCount = tables.filter((t) => t.status === "occupied").length;
+    const emptyCount = tables.length - occupiedCount;
+    const summaryEl = $("tm-summary-text");
+    if (summaryEl) {
+      summaryEl.textContent = `Hiện có ${emptyCount} bàn trống • ${occupiedCount} bàn đang phục vụ`;
+    }
+
+    grid.innerHTML = tables
+      .map((t) => {
+        const isOcc = t.status === "occupied";
+        const activeOrder = isOcc && t.activeOrderId ? db.Orders.find((o) => o.id === t.activeOrderId) : null;
+        const billHtml = isOcc
+          ? `<div class="tmc-bill">
+              ${
+                activeOrder
+                  ? `<div><strong>${escapeHtml(activeOrder.orderCode)}</strong> • ${formatTime(activeOrder.createdAt)}</div>
+                     <div>Tổng: <strong>${formatVND(activeOrder.total)}</strong></div>`
+                  : `<div>Đang có khách ngồi</div>`
+              }
+            </div>`
+          : `<div class="muted" style="font-size:0.76rem;">Sẵn sàng đón khách</div>`;
+
+        return `
+          <div class="table-map-card ${isOcc ? "occupied" : "empty"}">
+            <div class="tmc-head">
+              <strong>${escapeHtml(t.name)}</strong>
+              <span class="tmc-status ${isOcc ? "occupied" : "empty"}">${isOcc ? "Có khách" : "Trống"}</span>
+            </div>
+            ${billHtml}
+            <div class="tmc-actions">
+              ${
+                isOcc
+                  ? `<button type="button" class="btn btn-primary btn-sm btn-tm-release" data-table-id="${escapeHtml(t.id)}">🧹 Trả bàn (Trống)</button>
+                     <button type="button" class="btn btn-outline btn-sm btn-tm-select" data-table-id="${escapeHtml(t.id)}">➕ Order thêm</button>`
+                  : `<button type="button" class="btn btn-secondary btn-sm btn-tm-select" data-table-id="${escapeHtml(t.id)}">🪑 Chọn bàn này</button>`
+              }
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    qsa(".btn-tm-release", grid).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tid = btn.dataset.tableId;
+        const tbl = tables.find((x) => x.id === tid);
+        if (Tables && typeof Tables.releaseTable === "function") {
+          Tables.releaseTable(db, tid);
+        }
+        if (state.selectedTableId === tid) {
+          state.selectedTableId = null;
+          $("table-number-input").value = "";
+        }
+        renderTableMapModal();
+        renderCartTableSelector();
+        updateTableCountBadge();
+        showToast(`Đã trả ${tbl ? tbl.name : "bàn"} về trạng thái Trống`);
+      });
+    });
+
+    qsa(".btn-tm-select", grid).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tid = btn.dataset.tableId;
+        const tbl = tables.find((x) => x.id === tid);
+        if (!tbl) return;
+        state.orderType = "dine_in";
+        state.selectedTableId = tid;
+        qsa(".ot-pill").forEach((b) => b.classList.toggle("active", b.dataset.type === "dine_in"));
+        $("table-number-input").value = tbl.name;
+        $("table-map-modal").classList.add("hidden");
+        renderCartTableSelector();
+        switchView("pos", "cart");
+        showToast(`Đã chọn ${tbl.name} cho hóa đơn`);
+      });
+    });
+  }
+
+  function openTableMapModal() {
+    renderTableMapModal();
+    $("table-map-modal").classList.remove("hidden");
+  }
+
+  // ==================== 6C. BARISTA PREP QUEUE (PHA CHẾ) ====================
+  function getTodayPrepOrders() {
+    const today = dateToYMD(new Date());
+    return db.Orders.filter((o) => o.status !== "voided" && dateToYMD(o.createdAt) === today);
+  }
+
+  function updatePrepBadges() {
+    const activeOrders = getTodayPrepOrders();
+    const pendingCount = activeOrders.filter((o) => {
+      const ps = o.prepStatus || "pending";
+      return ps === "pending" || ps === "preparing";
+    }).length;
+
+    [$("sidebar-prep-badge"), $("mobile-prep-badge")].forEach((badge) => {
+      if (!badge) return;
+      badge.textContent = pendingCount;
+      badge.classList.toggle("hidden", pendingCount === 0);
+    });
+  }
+
+  function buildPrepTicketHtml(order) {
+    const status = order.prepStatus || "pending";
+    const details = db.Order_Details.filter((d) => d.orderId === order.id);
+    const typeStr = order.orderType === "takeaway" ? "🛍️ Mang về" : "🪑 Tại quán";
+    const tableBadge = order.tableNumber ? `<span class="pt-badge">${escapeHtml(order.tableNumber)}</span>` : "";
+
+    const itemsHtml = details
+      .map((d) => {
+        const opts = [];
+        if (d.size) opts.push(`Size ${d.size}`);
+        if (d.temp === "hot") opts.push("🔥 Nóng");
+        else if (d.iceOption) opts.push(`❄️ ${d.iceOption}`);
+        if (d.sugarOption) opts.push(`Đường ${d.sugarOption}`);
+        if (d.toppings && d.toppings.length) {
+          opts.push("+ " + d.toppings.map((t) => t.name).join(", "));
+        }
+        return `
+          <div class="pt-item">
+            <div class="pt-item-title">
+              <span class="pt-item-qty">${Number(d.quantity)}x</span>${escapeHtml(d.productName)}
+            </div>
+            ${opts.length ? `<div class="pt-item-opts">${escapeHtml(opts.join(" • "))}</div>` : ""}
+            ${d.note ? `<div class="pt-item-note">📝 ${escapeHtml(d.note)}</div>` : ""}
+          </div>`;
+      })
+      .join("");
+
+    let actionBtnHtml = "";
+    if (status === "pending") {
+      actionBtnHtml = `<button type="button" class="btn btn-primary btn-block btn-sm btn-prep-next" data-order-id="${escapeHtml(order.id)}" data-next="preparing">🔥 Bắt đầu pha</button>`;
+    } else if (status === "preparing") {
+      actionBtnHtml = `<button type="button" class="btn btn-glow btn-block btn-sm btn-prep-next" data-order-id="${escapeHtml(order.id)}" data-next="ready">✅ Xong món</button>`;
+    } else if (status === "ready") {
+      actionBtnHtml = `<button type="button" class="btn btn-secondary btn-block btn-sm btn-prep-next" data-order-id="${escapeHtml(order.id)}" data-next="served">🛎️ Đã giao khách</button>`;
+    } else {
+      actionBtnHtml = `<button type="button" class="btn btn-outline btn-block btn-sm btn-prep-next" data-order-id="${escapeHtml(order.id)}" data-next="ready">↩️ Đưa lại Sẵn sàng</button>`;
+    }
+
+    return `
+      <article class="prep-ticket status-${escapeHtml(status)}">
+        <div class="pt-head">
+          <div>
+            <div class="pt-code">${escapeHtml(order.orderCode)}</div>
+            <div class="pt-meta" style="margin-top:4px;">
+              <span class="pt-badge">${typeStr}</span>
+              ${tableBadge}
+            </div>
+          </div>
+          <span class="pt-time">🕒 ${formatTime(order.createdAt)}</span>
+        </div>
+        <div class="pt-items">${itemsHtml || `<div class="muted">Không có chi tiết món</div>`}</div>
+        <div class="pt-actions">${actionBtnHtml}</div>
+      </article>`;
+  }
+
+  function handlePrepStatusTransition(orderId, nextStatus) {
+    if (!Orders || typeof Orders.updatePrepStatus !== "function") return;
+    const res = Orders.updatePrepStatus(db, orderId, nextStatus);
+    if (!res.ok) {
+      showToast(res.message || "Không thể cập nhật trạng thái pha chế");
+      return;
+    }
+
+    if (Cloud && Cloud.isConfigured()) {
+      Cloud.updatePrepStatus(orderId, nextStatus).catch(() => {});
+    }
+
+    const labelMap = {
+      preparing: "Đã chuyển sang Đang pha 🔥",
+      ready: "Món đã Sẵn sàng giao khách ✅",
+      served: "Đã giao khách thành công 🛎️"
+    };
+    renderPrepQueue();
+    updatePrepBadges();
+    showToast(labelMap[nextStatus] || "Đã cập nhật trạng thái");
+  }
+
+  function renderPrepQueue() {
+    const todayOrders = getTodayPrepOrders();
+    const groups = { pending: [], preparing: [], ready: [], served: [] };
+
+    todayOrders.forEach((o) => {
+      const ps = o.prepStatus || "pending";
+      if (groups[ps]) groups[ps].push(o);
+      else groups.pending.push(o);
+    });
+
+    // FIFO for active queues (oldest order first), newest-first for served
+    ["pending", "preparing", "ready"].forEach((k) => {
+      groups[k].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    });
+    groups.served.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    $("prep-count-pending").textContent = groups.pending.length;
+    $("prep-count-preparing").textContent = groups.preparing.length;
+    $("prep-count-ready").textContent = groups.ready.length;
+    $("prep-count-served").textContent = groups.served.length;
+
+    const activeTotal = groups.pending.length + groups.preparing.length + groups.ready.length;
+    $("prep-summary-subtitle").textContent = `Hôm nay: ${activeTotal} đơn đang xử lý • ${groups.served.length} đơn đã phục vụ`;
+
+    const emptyMsg = {
+      pending: "Không có đơn nào đang chờ pha.",
+      preparing: "Chưa có đơn nào đang pha chế.",
+      ready: "Chưa có món nào chờ giao khách."
+    };
+
+    ["pending", "preparing", "ready"].forEach((colKey) => {
+      const listEl = $("prep-list-" + colKey);
+      const colEl = qs(`.prep-col[data-prep-col="${colKey}"]`);
+      if (colEl) {
+        colEl.classList.toggle("hidden", state.prepFilter !== "all" && state.prepFilter !== colKey);
+      }
+      if (!listEl) return;
+      if (groups[colKey].length === 0) {
+        listEl.innerHTML = `<div class="prep-empty">${emptyMsg[colKey]}</div>`;
+      } else {
+        listEl.innerHTML = groups[colKey].map(buildPrepTicketHtml).join("");
+      }
+    });
+
+    const servedSection = $("prep-served-section");
+    const servedList = $("prep-list-served");
+    if (servedSection && servedList) {
+      servedSection.classList.toggle("hidden", !state.showServedTickets);
+      if (state.showServedTickets) {
+        servedList.innerHTML =
+          groups.served.length === 0
+            ? `<div class="prep-empty" style="grid-column:1/-1;">Chưa có đơn nào đã phục vụ hôm nay.</div>`
+            : groups.served.map(buildPrepTicketHtml).join("");
+      }
+    }
+
+    qsa(".btn-prep-next", $("view-prep-queue")).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handlePrepStatusTransition(btn.dataset.orderId, btn.dataset.next);
+      });
+    });
+
+    updatePrepBadges();
+  }
+
+  // ==================== 6D. CLOUD SYNC (SUPABASE) ====================
+  function updateCloudStatusUI() {
+    const isCloud = Boolean(Cloud && Cloud.isConfigured());
+    const pill = $("sync-status-pill");
+    if (pill) {
+      pill.classList.toggle("cloud", isCloud);
+      pill.classList.toggle("local", !isCloud);
+      pill.textContent = isCloud ? "☁️ Supabase Cloud" : "💾 Chế độ cục bộ";
+    }
+    const badge = $("cloud-status-badge");
+    if (badge) {
+      badge.className = `status-pill ${isCloud ? "ok" : "off"}`;
+      badge.textContent = isCloud ? "☁️ Supabase Cloud" : "💾 Chế độ cục bộ";
+    }
+  }
+
+  function loadCloudSettingsForm() {
+    if (!Cloud) {
+      updateCloudStatusUI();
+      return;
+    }
+    const cfg = Cloud.getConfig();
+    if ($("cloud-supabase-url")) $("cloud-supabase-url").value = cfg.url || "";
+    if ($("cloud-supabase-key")) $("cloud-supabase-key").value = cfg.anonKey || "";
+    if ($("cloud-test-result")) $("cloud-test-result").classList.add("hidden");
+    updateCloudStatusUI();
+  }
+
+  function initCloudRealtime() {
+    if (typeof state.cloudUnsubscribe === "function") {
+      try {
+        state.cloudUnsubscribe();
+      } catch (_) {}
+      state.cloudUnsubscribe = null;
+    }
+    if (!Cloud || !Cloud.isConfigured()) return;
+    state.cloudUnsubscribe = Cloud.subscribeRealtime(() => {
+      updatePrepBadges();
+      if (state.activeView === "prep-queue") renderPrepQueue();
+    });
   }
 
   // ==================== 7. REVENUE DASHBOARD ====================
@@ -1334,6 +1716,9 @@
           onSubmit: (vals) => {
             Orders.voidOrder(db, order.id, vals.reason, "Quản Trị Viên");
             renderRevenueDashboard();
+            renderCartTableSelector();
+            updateTableCountBadge();
+            updatePrepBadges();
             showToast(`Đã hủy đơn ${order.orderCode} và ghi nhật ký`);
           }
         });
@@ -1686,6 +2071,7 @@
     $("shift-afternoon-end").value = sh.afternoon.end;
     $("shift-evening-start").value = sh.evening.start;
     $("shift-evening-end").value = sh.evening.end;
+    loadCloudSettingsForm();
   }
 
   function showSaasConfirm({ title = "Xác nhận", message = "", icon = "⚠️", confirmText = "Xác nhận", danger = false, onConfirm }) {
@@ -1808,6 +2194,9 @@
         renderAdminCategories();
         renderAdminPricingAndPromos();
         loadShopSettingsForm();
+        renderCartTableSelector();
+        updateTableCountBadge();
+        updatePrepBadges();
         showToast("Khôi phục dữ liệu từ file JSON thành công!");
       } catch (err) {
         alert("Không thể đọc file JSON: " + err.message);
@@ -1906,6 +2295,10 @@
         updateHeaderInfo();
         renderCategories();
         renderProducts();
+        renderCartTableSelector();
+        updateTableCountBadge();
+        updatePrepBadges();
+        if (state.activeView === "prep-queue") renderPrepQueue();
         if (state.activeView === "revenue") renderRevenueDashboard();
         if (state.activeView === "menu-admin") {
           renderAdminProducts();
@@ -1967,12 +2360,118 @@
     qsa(".ot-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.orderType = btn.dataset.type;
+        if (state.orderType !== "dine_in") state.selectedTableId = null;
         qsa(".ot-pill").forEach((b) => b.classList.toggle("active", b === btn));
+        renderCartTableSelector();
       });
+    });
+    $("table-number-input").addEventListener("input", (e) => {
+      if (state.selectedTableId) {
+        const tbl = getTablesList().find((t) => t.id === state.selectedTableId);
+        if (!tbl || tbl.name !== e.target.value.trim()) {
+          state.selectedTableId = null;
+          renderCartTableSelector();
+        }
+      }
     });
     $("btn-cancel-edit-order").addEventListener("click", () => {
       state.editingFromOrderCode = null;
       renderCart();
+    });
+
+    // Visual Table Map Modal
+    $("btn-open-table-map").addEventListener("click", openTableMapModal);
+    $("btn-open-table-map-cart").addEventListener("click", openTableMapModal);
+    $("tm-close").addEventListener("click", () => $("table-map-modal").classList.add("hidden"));
+    $("tm-done-btn").addEventListener("click", () => $("table-map-modal").classList.add("hidden"));
+
+    // Barista Prep Queue Events
+    qsa(".prep-filter-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.prepFilter = btn.dataset.prepFilter || "all";
+        qsa(".prep-filter-pill").forEach((b) => b.classList.toggle("active", b === btn));
+        renderPrepQueue();
+      });
+    });
+    $("btn-toggle-served-tickets").addEventListener("click", () => {
+      state.showServedTickets = !state.showServedTickets;
+      $("btn-toggle-served-tickets").classList.toggle("btn-primary", state.showServedTickets);
+      $("btn-toggle-served-tickets").classList.toggle("btn-outline", !state.showServedTickets);
+      renderPrepQueue();
+    });
+    $("btn-refresh-prep-queue").addEventListener("click", () => {
+      db = load();
+      renderPrepQueue();
+      showToast("Đã làm mới danh sách pha chế");
+    });
+
+    // Cloud Sync Events (Topbar pill + Admin settings)
+    $("sync-status-pill").addEventListener("click", () => {
+      if (state.isAdmin) {
+        switchView("menu-admin");
+        qsa(".subtab").forEach((b) => b.classList.toggle("active", b.dataset.subtab === "shop"));
+        qsa(".subtab-pane").forEach((p) => p.classList.toggle("active", p.id === "subtab-shop"));
+        setTimeout(() => {
+          const card = $("cloud-sync-card");
+          if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 120);
+      } else {
+        const isCloud = Boolean(Cloud && Cloud.isConfigured());
+        showToast(isCloud ? "Đang đồng bộ với Supabase Cloud" : "Đang chạy chế độ cục bộ (LocalStorage)");
+      }
+    });
+
+    $("btn-cloud-test").addEventListener("click", async () => {
+      const resEl = $("cloud-test-result");
+      if (!Cloud) return;
+      const url = $("cloud-supabase-url").value.trim();
+      const key = $("cloud-supabase-key").value.trim();
+      resEl.className = "cloud-test-result";
+      resEl.textContent = "⏳ Đang kiểm tra kết nối Supabase...";
+      resEl.classList.remove("hidden");
+
+      const result = await Cloud.testConnection(url, key);
+      if (result.ok) {
+        resEl.className = "cloud-test-result ok";
+        resEl.textContent = `✅ Kết nối thành công! (${result.latencyMs || 0}ms) ${result.message || ""}`;
+      } else {
+        resEl.className = "cloud-test-result err";
+        resEl.textContent = `❌ ${result.message || "Không thể kết nối tới Supabase."}`;
+      }
+    });
+
+    $("btn-cloud-save").addEventListener("click", () => {
+      if (!Cloud) return;
+      const url = $("cloud-supabase-url").value.trim();
+      const key = $("cloud-supabase-key").value.trim();
+      const res = Cloud.saveConfig(url, key);
+      const resEl = $("cloud-test-result");
+      if (!res.ok) {
+        resEl.className = "cloud-test-result err";
+        resEl.textContent = `❌ ${res.message || "URL hoặc Anon Key không hợp lệ."}`;
+        resEl.classList.remove("hidden");
+        return;
+      }
+      resEl.className = "cloud-test-result ok";
+      resEl.textContent = "☁️ Đã lưu cấu hình và bật chế độ Supabase Cloud!";
+      resEl.classList.remove("hidden");
+      updateCloudStatusUI();
+      initCloudRealtime();
+      showToast("Đã bật đồng bộ Supabase Cloud!");
+    });
+
+    $("btn-cloud-local").addEventListener("click", () => {
+      if (!Cloud) return;
+      Cloud.clearConfig();
+      $("cloud-supabase-url").value = "";
+      $("cloud-supabase-key").value = "";
+      const resEl = $("cloud-test-result");
+      resEl.className = "cloud-test-result ok";
+      resEl.textContent = "💾 Đã chuyển về chế độ cục bộ (LocalStorage).";
+      resEl.classList.remove("hidden");
+      updateCloudStatusUI();
+      initCloudRealtime();
+      showToast("Đã chuyển về chế độ cục bộ");
     });
 
     // Drink Modal Options
@@ -2211,6 +2710,8 @@
         onConfirm: () => {
           seedDemoOrders(db);
           updateHeaderInfo();
+          updateTableCountBadge();
+          updatePrepBadges();
           showToast("Đã nạp dữ liệu mẫu!");
         }
       });
@@ -2230,8 +2731,15 @@
             db.Payments = [];
             db.Audit_Log = [];
             db.dailySeq = {};
+            getTablesList().forEach((t) => {
+              t.status = "empty";
+              t.activeOrderId = null;
+            });
             persistDB();
             updateHeaderInfo();
+            renderCartTableSelector();
+            updateTableCountBadge();
+            updatePrepBadges();
             showToast("Đã xóa toàn bộ đơn hàng");
           }
         });
@@ -2249,7 +2757,11 @@
           onConfirm: () => {
             db = resetAll();
             state.cart = [];
+            state.selectedTableId = null;
             persistDB();
+            renderCartTableSelector();
+            updateTableCountBadge();
+            updatePrepBadges();
             showLoginScreen();
             showToast("Đã khôi phục mặc định toàn bộ");
           }
@@ -2270,6 +2782,11 @@
     renderCategories();
     renderProducts();
     renderCart();
+    renderCartTableSelector();
+    updateTableCountBadge();
+    updatePrepBadges();
+    updateCloudStatusUI();
+    initCloudRealtime();
     bindEvents();
     setInterval(updateHeaderInfo, 60000);
 

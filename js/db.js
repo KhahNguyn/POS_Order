@@ -4,7 +4,21 @@
  */
 (function (global) {
   const DB_KEY = "annhien_coffee_db_v2";
-  const MENU_VERSION = 5;
+  const MENU_VERSION = 6;
+  const PREP_STATUSES = ["pending", "preparing", "ready", "served"];
+
+  function buildDefaultTables() {
+    const tables = [];
+    for (let i = 1; i <= 12; i++) {
+      tables.push({
+        id: "tbl_" + i,
+        name: "Bàn " + i,
+        status: "empty",
+        activeOrderId: null
+      });
+    }
+    return tables;
+  }
 
   function makeDrinkSvg(bg1, bg2, cupColor, liquidColor, foamColor, label, isIced) {
     const iceCubes = isIced
@@ -279,6 +293,7 @@
       Categories: buildOfficialCategories(),
       Products: buildOfficialProducts(),
       Toppings: toppings,
+      Tables: buildDefaultTables(),
       Orders: [],
       Order_Details: [],
       Payments: [],
@@ -297,15 +312,30 @@
         return init;
       }
       const parsed = JSON.parse(raw);
-      if (!parsed.Audit_Log) parsed.Audit_Log = [];
-      if (!parsed.dailySeq) parsed.dailySeq = {};
-      if (!parsed.Settings.sizePrices) parsed.Settings.sizePrices = { S: 0, M: 5000, L: 10000 };
+      let needsSave = false;
+      if (!parsed.Audit_Log) {
+        parsed.Audit_Log = [];
+        needsSave = true;
+      }
+      if (!parsed.dailySeq) {
+        parsed.dailySeq = {};
+        needsSave = true;
+      }
+      if (!Array.isArray(parsed.Tables) || parsed.Tables.length === 0) {
+        parsed.Tables = buildDefaultTables();
+        needsSave = true;
+      }
+      if (!parsed.Settings.sizePrices) {
+        parsed.Settings.sizePrices = { S: 0, M: 5000, L: 10000 };
+        needsSave = true;
+      }
       if (!parsed.Settings.shifts) {
         parsed.Settings.shifts = {
           morning: { start: "07:00", end: "12:00" },
           afternoon: { start: "13:00", end: "17:00" },
           evening: { start: "17:30", end: "22:30" }
         };
+        needsSave = true;
       }
 
       // Auto-upgrade to official Gió Cao Nguyên menu (preserves Admin password & Orders!)
@@ -314,6 +344,7 @@
         parsed.Products = buildOfficialProducts();
         parsed.Settings.shopName = "Gió Cao Nguyên";
         parsed.Settings.shopSubtitle = "Coffee & Tea — Hệ Thống Order & Quản Trị";
+        needsSave = true;
       }
       if ((parsed.menuVersion || 0) < 4) {
         const hasTraDacThom = parsed.Products.some((x) => x.id === "gcn_tt_8");
@@ -331,11 +362,25 @@
             image: "assets/images/tra-dao.jpg"
           });
         }
+        needsSave = true;
       }
-      if ((parsed.menuVersion || 0) < MENU_VERSION) {
+      if ((parsed.menuVersion || 0) < 5) {
         parsed.Settings.shopName = "Gió Cao Nguyên Coffee";
         parsed.Settings.shopAddress = "Võ Nguyên Giáp, TP.Buôn Ma Thuột, Đắk Lắk";
+        needsSave = true;
+      }
+      if ((parsed.menuVersion || 0) < MENU_VERSION) {
+        if (Array.isArray(parsed.Orders)) {
+          parsed.Orders.forEach((o) => {
+            if (!o.prepStatus) o.prepStatus = "served";
+            if (typeof o.tableId === "undefined") o.tableId = null;
+          });
+        }
         parsed.menuVersion = MENU_VERSION;
+        needsSave = true;
+      }
+
+      if (needsSave) {
         save(parsed);
       }
 
@@ -372,11 +417,89 @@
     return `HD-${compact}-${String(next).padStart(3, "0")}`;
   }
 
+  const TablesRepo = {
+    getAll(db) {
+      if (!Array.isArray(db.Tables)) db.Tables = buildDefaultTables();
+      return db.Tables;
+    },
+
+    findById(db, tableId) {
+      if (!tableId || !Array.isArray(db.Tables)) return null;
+      return db.Tables.find((t) => t.id === tableId) || null;
+    },
+
+    setStatus(db, tableId, status, activeOrderId) {
+      if (!Array.isArray(db.Tables)) db.Tables = buildDefaultTables();
+      const table = db.Tables.find((t) => t.id === tableId);
+      if (!table) return { ok: false, error: "TABLE_NOT_FOUND" };
+      const normalized = status === "occupied" ? "occupied" : "empty";
+      table.status = normalized;
+      table.activeOrderId = normalized === "occupied" ? (activeOrderId || null) : null;
+      const res = save(db);
+      return Object.assign({}, res, { table });
+    },
+
+    releaseTable(db, tableId) {
+      return this.setStatus(db, tableId, "empty", null);
+    },
+
+    addTable(db, name) {
+      if (!Array.isArray(db.Tables)) db.Tables = buildDefaultTables();
+      const cleanName = String(name || "").trim() || ("Bàn " + (db.Tables.length + 1));
+      const table = {
+        id: "tbl_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+        name: cleanName,
+        status: "empty",
+        activeOrderId: null
+      };
+      db.Tables.push(table);
+      const res = save(db);
+      return Object.assign({}, res, { table });
+    },
+
+    deleteTable(db, tableId) {
+      if (!Array.isArray(db.Tables)) return { ok: false, error: "TABLE_NOT_FOUND" };
+      const idx = db.Tables.findIndex((t) => t.id === tableId);
+      if (idx === -1) return { ok: false, error: "TABLE_NOT_FOUND" };
+      db.Tables.splice(idx, 1);
+      const res = save(db);
+      return Object.assign({}, res, { deletedId: tableId });
+    }
+  };
+
+  function isItemSnack(db, item) {
+    if (!item) return false;
+    if (typeof item.isSnack === "boolean") return item.isSnack;
+    const prod = Array.isArray(db.Products)
+      ? db.Products.find((p) => p.id === item.productId)
+      : null;
+    return !!(prod && prod.isSnack);
+  }
+
   const OrdersRepo = {
     create(db, payload) {
       const now = new Date();
       const orderId = "ord_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
       const orderCode = getNextOrderCode(db, now);
+      const items = Array.isArray(payload.items) ? payload.items : [];
+
+      const allSnacks = items.length > 0 && items.every((it) => isItemSnack(db, it));
+      const defaultPrepStatus = allSnacks ? "served" : "pending";
+      const prepStatus =
+        payload.prepStatus && PREP_STATUSES.includes(payload.prepStatus)
+          ? payload.prepStatus
+          : defaultPrepStatus;
+
+      const tableId = payload.tableId || null;
+      let tableNumber = payload.tableNumber || "";
+      if (tableId && Array.isArray(db.Tables)) {
+        const tbl = db.Tables.find((t) => t.id === tableId);
+        if (tbl) {
+          tbl.status = "occupied";
+          tbl.activeOrderId = orderId;
+          if (!tableNumber) tableNumber = tbl.name;
+        }
+      }
 
       const order = {
         id: orderId,
@@ -384,17 +507,19 @@
         userId: payload.userId || "user_staff",
         staffName: payload.staffName || "Thu ngân",
         orderType: payload.orderType || "dine_in",
-        tableNumber: payload.tableNumber || "",
+        tableId,
+        tableNumber,
         createdAt: now.toISOString(),
         subtotal: payload.subtotal,
         discount: payload.discount,
         total: payload.total,
         status: "completed",
+        prepStatus,
         voidReason: ""
       };
       db.Orders.push(order);
 
-      const details = payload.items.map((item, idx) => {
+      const details = items.map((item, idx) => {
         const d = {
           id: `od_${Date.now()}_${idx}`,
           orderId,
@@ -430,11 +555,35 @@
       return { res, order, details, payment };
     },
 
+    updatePrepStatus(db, orderId, nextStatus) {
+      if (!PREP_STATUSES.includes(nextStatus)) {
+        return { ok: false, error: "INVALID_PREP_STATUS" };
+      }
+      const order = db.Orders.find((o) => o.id === orderId);
+      if (!order || order.status === "voided") {
+        return { ok: false, error: "ORDER_NOT_FOUND" };
+      }
+      order.prepStatus = nextStatus;
+      order.prepUpdatedAt = new Date().toISOString();
+      const res = save(db);
+      return Object.assign({}, res, { order });
+    },
+
     voidOrder(db, orderId, reason, actorName) {
       const order = db.Orders.find((o) => o.id === orderId);
       if (!order || order.status === "voided") return { ok: false };
       order.status = "voided";
       order.voidReason = reason || "Hủy theo yêu cầu";
+
+      if (Array.isArray(db.Tables)) {
+        db.Tables.forEach((t) => {
+          if (t.activeOrderId === orderId) {
+            t.status = "empty";
+            t.activeOrderId = null;
+          }
+        });
+      }
+
       db.Audit_Log.push({
         id: "log_" + Date.now(),
         action: "VOID_ORDER",
@@ -462,12 +611,14 @@
         userId: "user_staff",
         staffName: "Thu ngân",
         orderType: "dine_in",
+        tableId: null,
         tableNumber: "B" + ((qty % 5) + 1),
         createdAt: dateObj.toISOString(),
         subtotal: total,
         discount: 0,
         total,
         status: "completed",
+        prepStatus: dateToYMD(dateObj) === dateToYMD(now) ? "pending" : "served",
         isDemo: true
       });
       db.Order_Details.push({
@@ -520,6 +671,8 @@
 
   global.CoffeeDB = {
     DB_KEY,
+    MENU_VERSION,
+    PREP_STATUSES,
     load,
     save,
     resetAll,
@@ -530,6 +683,7 @@
     formatVND,
     dateToYMD,
     makeDrinkSvg,
-    Orders: OrdersRepo
+    Orders: OrdersRepo,
+    Tables: TablesRepo
   };
 })(window);

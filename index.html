@@ -119,6 +119,11 @@
           <span class="nav-icon">☕</span>
           <span>Order Món</span>
         </button>
+        <button class="nav-btn" data-view="prep-queue">
+          <span class="nav-icon">🍹</span>
+          <span>Pha Chế</span>
+          <span class="prep-nav-badge hidden" id="sidebar-prep-badge">0</span>
+        </button>
         <button class="nav-btn" id="btn-recent-bills-nav" type="button">
           <span class="nav-icon">🧾</span>
           <span>Bill Gần Đây / Sửa Đơn</span>
@@ -168,6 +173,12 @@
           </span>
         </div>
         <div class="topbar-right">
+          <button type="button" class="topbar-table-btn" id="btn-open-table-map" title="Xem sơ đồ bàn & trả bàn">
+            🪑 Bàn <span id="topbar-table-count">0/12</span>
+          </button>
+          <button type="button" class="sync-status-pill local" id="sync-status-pill" title="Trạng thái đồng bộ dữ liệu">
+            💾 Chế độ cục bộ
+          </button>
           <span class="topbar-user-chip" id="topbar-user-chip">Thu ngân</span>
           <button class="btn btn-outline btn-sm mobile-only-btn" id="btn-mobile-logout">🚪 Đổi ca</button>
         </div>
@@ -233,6 +244,15 @@
                 <input type="text" id="table-number-input" class="table-input" placeholder="Số bàn / Tên khách" maxlength="20">
               </div>
 
+              <!-- Quick Visual Table Selector (shown for Tại quán) -->
+              <div class="cart-table-selector" id="cart-table-selector-wrap">
+                <div class="cts-head">
+                  <span>Chọn nhanh bàn:</span>
+                  <button type="button" class="link-btn cts-map-btn" id="btn-open-table-map-cart">🗺️ Sơ đồ bàn</button>
+                </div>
+                <div class="cart-table-strip" id="cart-table-strip"></div>
+              </div>
+
               <div class="cart-items" id="cart-items"></div>
 
               <div class="cart-footer">
@@ -295,6 +315,68 @@
             <span>🛍️ Xem Bill (<em id="float-bill-count">0</em>)</span>
             <strong id="float-bill-total">0đ</strong>
           </button>
+        </section>
+
+        <!-- VIEW 1B: BARISTA PREP QUEUE (PHA CHẾ) -->
+        <section class="view" id="view-prep-queue">
+          <div class="prep-container">
+            <div class="admin-header prep-header">
+              <div>
+                <h2>🍹 Quầy Pha Chế (Barista Queue)</h2>
+                <p class="muted" id="prep-summary-subtitle">Theo dõi và hoàn thành đơn nước trong ngày theo thời gian thực</p>
+              </div>
+              <div class="admin-header-actions">
+                <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-served-tickets">
+                  👁️ Hiện đã phục vụ (<span id="prep-count-served">0</span>)
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-prep-queue">🔄 Làm mới</button>
+              </div>
+            </div>
+
+            <div class="prep-filter-pills" id="prep-filter-pills" role="tablist" aria-label="Lọc trạng thái pha chế">
+              <button type="button" class="prep-filter-pill active" data-prep-filter="all">Tất cả đang mở</button>
+              <button type="button" class="prep-filter-pill" data-prep-filter="pending">⏳ Chờ pha</button>
+              <button type="button" class="prep-filter-pill" data-prep-filter="preparing">🔥 Đang pha</button>
+              <button type="button" class="prep-filter-pill" data-prep-filter="ready">✅ Sẵn sàng</button>
+            </div>
+
+            <div class="prep-kanban" id="prep-kanban">
+              <!-- Column 1: Pending -->
+              <div class="prep-col" data-prep-col="pending">
+                <div class="prep-col-head pending">
+                  <span>⏳ Chờ pha</span>
+                  <span class="prep-col-count" id="prep-count-pending">0</span>
+                </div>
+                <div class="prep-col-list" id="prep-list-pending"></div>
+              </div>
+
+              <!-- Column 2: Preparing -->
+              <div class="prep-col" data-prep-col="preparing">
+                <div class="prep-col-head preparing">
+                  <span>🔥 Đang pha</span>
+                  <span class="prep-col-count" id="prep-count-preparing">0</span>
+                </div>
+                <div class="prep-col-list" id="prep-list-preparing"></div>
+              </div>
+
+              <!-- Column 3: Ready -->
+              <div class="prep-col" data-prep-col="ready">
+                <div class="prep-col-head ready">
+                  <span>✅ Sẵn sàng</span>
+                  <span class="prep-col-count" id="prep-count-ready">0</span>
+                </div>
+                <div class="prep-col-list" id="prep-list-ready"></div>
+              </div>
+            </div>
+
+            <!-- Optional Served Section -->
+            <div class="prep-served-section hidden" id="prep-served-section">
+              <div class="panel-head">
+                <h3>🛎️ Đơn đã phục vụ hôm nay</h3>
+              </div>
+              <div class="prep-served-grid" id="prep-list-served"></div>
+            </div>
+          </div>
         </section>
 
         <!-- VIEW 2: REVENUE & ANALYTICS -->
@@ -607,6 +689,33 @@
                 </form>
 
                 <hr class="divider">
+                <div class="cloud-sync-card" id="cloud-sync-card">
+                  <div class="panel-head" style="margin-bottom:8px;">
+                    <h3>☁️ Kết nối Supabase (Đồng bộ nhiều thiết bị)</h3>
+                    <span class="status-pill off" id="cloud-status-badge">💾 Chế độ cục bộ</span>
+                  </div>
+                  <p class="muted" style="margin-bottom:12px;">
+                    Nhập Project URL và Anon Key từ dự án Supabase để đồng bộ đơn hàng, quầy pha chế và sơ đồ bàn theo thời gian thực giữa nhiều máy thu ngân / tablet.
+                  </p>
+                  <div class="form-grid">
+                    <div class="form-group full">
+                      <label for="cloud-supabase-url">Supabase Project URL</label>
+                      <input type="url" id="cloud-supabase-url" placeholder="https://your-project-id.supabase.co" autocomplete="off">
+                    </div>
+                    <div class="form-group full">
+                      <label for="cloud-supabase-key">Supabase Anon Public Key</label>
+                      <input type="password" id="cloud-supabase-key" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." autocomplete="off">
+                    </div>
+                  </div>
+                  <p class="cloud-test-result hidden" id="cloud-test-result"></p>
+                  <div class="danger-zone-actions">
+                    <button type="button" class="btn btn-outline" id="btn-cloud-test">🔍 Kiểm tra kết nối</button>
+                    <button type="button" class="btn btn-primary" id="btn-cloud-save">☁️ Lưu & Bật Cloud</button>
+                    <button type="button" class="btn btn-secondary" id="btn-cloud-local">💾 Chuyển về chế độ cục bộ</button>
+                  </div>
+                </div>
+
+                <hr class="divider">
                 <h3>Sao lưu & Khôi phục dữ liệu (Giữ dữ liệu an toàn)</h3>
                 <p class="muted" style="margin-bottom:10px;">
                   Xuất file JSON để lưu trữ định kỳ hoặc chuyển dữ liệu sang máy tính/tablet khác.
@@ -645,6 +754,13 @@
           <em class="cart-badge hidden" id="mobile-cart-badge">0</em>
         </span>
         <small>Bill</small>
+      </button>
+      <button class="mobile-nav-btn" data-view="prep-queue">
+        <span class="badge-wrap">
+          🍹
+          <em class="cart-badge prep hidden" id="mobile-prep-badge">0</em>
+        </span>
+        <small>Pha chế</small>
       </button>
       <button class="mobile-nav-btn" data-view="revenue">
         <span>📊</span>
@@ -977,10 +1093,38 @@
     </div>
   </div>
 
+  <!-- MODAL 8: VISUAL TABLE MAP (SƠ ĐỒ BÀN) -->
+  <div class="modal-backdrop hidden" id="table-map-modal">
+    <div class="modal-card saas-modal saas-modal-lg" role="dialog" aria-modal="true" aria-labelledby="tm-modal-title">
+      <div class="saas-modal-header">
+        <div class="saas-modal-title-wrap">
+          <span class="saas-modal-icon">🪑</span>
+          <div>
+            <h3 id="tm-modal-title">Sơ Đồ Bàn — Gió Cao Nguyên</h3>
+            <p class="saas-modal-sub" id="tm-summary-text">Chọn bàn trống để lập Bill hoặc trả bàn khi khách rời đi</p>
+          </div>
+        </div>
+        <button class="saas-modal-close" id="tm-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+      <div class="saas-modal-body">
+        <div class="tm-legend">
+          <span class="tm-legend-item"><i class="tm-dot empty"></i> Bàn trống</span>
+          <span class="tm-legend-item"><i class="tm-dot occupied"></i> Đang có khách</span>
+        </div>
+        <div class="table-map-grid" id="table-map-grid"></div>
+      </div>
+      <div class="saas-modal-footer">
+        <button type="button" class="btn btn-outline" id="tm-done-btn">Đóng</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div class="toast hidden" id="toast"></div>
 
+  <script src="js/config.js"></script>
   <script src="js/db.js"></script>
+  <script src="js/supabase-sync.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
