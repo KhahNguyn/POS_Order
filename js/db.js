@@ -4,7 +4,7 @@
  */
 (function (global) {
   const DB_KEY = "annhien_coffee_db_v2";
-  const MENU_VERSION = 4;
+  const MENU_VERSION = 5;
 
   function makeDrinkSvg(bg1, bg2, cupColor, liquidColor, foamColor, label, isIced) {
     const iceCubes = isIced
@@ -256,9 +256,9 @@
     ];
 
     const settings = {
-      shopName: "Gió Cao Nguyên",
+      shopName: "Gió Cao Nguyên Coffee",
       shopSubtitle: "Coffee & Tea — Hệ Thống Order & Quản Trị",
-      shopAddress: "123 Nguyễn Huệ, TP.Buôn Ma Thuột",
+      shopAddress: "Võ Nguyên Giáp, TP.Buôn Ma Thuột, Đắk Lắk",
       shopPhone: "0909 123 456",
       shopFooter: "Cảm ơn quý khách & hẹn gặp lại!",
       sizePrices: { S: 0, M: 5000, L: 10000 },
@@ -315,7 +315,7 @@
         parsed.Settings.shopName = "Gió Cao Nguyên";
         parsed.Settings.shopSubtitle = "Coffee & Tea — Hệ Thống Order & Quản Trị";
       }
-      if ((parsed.menuVersion || 0) < MENU_VERSION) {
+      if ((parsed.menuVersion || 0) < 4) {
         const hasTraDacThom = parsed.Products.some((x) => x.id === "gcn_tt_8");
         if (!hasTraDacThom) {
           parsed.Products.push({
@@ -331,6 +331,10 @@
             image: "assets/images/tra-dao.jpg"
           });
         }
+      }
+      if ((parsed.menuVersion || 0) < MENU_VERSION) {
+        parsed.Settings.shopName = "Gió Cao Nguyên Coffee";
+        parsed.Settings.shopAddress = "Võ Nguyên Giáp, TP.Buôn Ma Thuột, Đắk Lắk";
         parsed.menuVersion = MENU_VERSION;
         save(parsed);
       }
